@@ -1,0 +1,65 @@
+// Shared design tokens for the music-console prototype.
+// Midnight (dark) and Frosted (light) are the two visual themes.
+
+export global Theme {
+    in-out property <bool> dark: true;
+
+    // Text
+    out property <color> text: dark ? #e9edf7 : #1c2434;
+    out property <color> muted: dark ? #98a2ba : #5f6b82;
+    out property <color> faint: dark ? #6f7a94 : #8995ab;
+
+    // Brand
+    out property <color> accent: dark ? #5b9dff : #2f6df6;
+    out property <color> accent-hover: dark ? #7ab0ff : #4a82ff;
+    out property <color> accent2: dark ? #4fe0c4 : #18b6a4;
+    out property <color> accent-contrast: #ffffff;
+    out property <color> danger: dark ? #ff7b93 : #d64562;
+
+    // Warning banner (hook health).
+    out property <color> warning-bg: dark ? #3a2a12eb : #fff3d4eb;
+    out property <color> warning-border: dark ? #ffb8614d : #c98a1c4d;
+    out property <color> warning-fg: dark ? #ffd08a : #7a4e05;
+
+    // Surfaces
+    out property <color> window-bg-start: dark ? #0f1426 : #e8ecf8;
+    out property <color> window-bg-end: dark ? #171c33 : #f6f8ff;
+    // Translucent panel fill over the window gradient.
+    out property <color> panel-fill: dark ? #1d2539b3 : #ffffffb3;
+    out property <color> panel-border: dark ? #ffffff14 : #00000014;
+    // 1 px top-edge highlight that gives the glass panels their lip.
+    out property <color> panel-highlight: #ffffff1a;
+    out property <color> panel-shadow: dark ? #0000004d : #3b4c6a1f;
+
+    out property <color> hairline: dark ? #ffffff1a : #1e32501a;
+    out property <color> track: dark ? #ffffff21 : #1e325021;
+
+    out property <color> selected: dark ? #5b9dff24 : #2f6df624;
+    out property <color> selected-hover: dark ? #5b9dff2e : #2f6df62e;
+    out property <color> selected-border: dark ? #5b9dff66 : #2f6df666;
+    out property <color> row-hover: dark ? #ffffff0a : #1e325008;
+
+    // Centre-panel app/device cards: the panel colour plus a few percent white.
+    out property <color> card-fill: dark ? #ffffff0a : #1e32500a;
+    out property <color> card-border: dark ? #ffffff10 : #1e325014;
+    out property <color> card-hover: dark ? #ffffff14 : #1e325012;
+
+    // Amber state for the muted-group pill.
+    out property <color> amber: dark ? #ffc46b : #a2620a;
+    out property <color> amber-bg: dark ? #ffb8611f : #c98a1c14;
+    out property <color> amber-border: dark ? #ffb86159 : #c98a1c4d;
+
+    out property <color> button-bg: dark ? #ffffff0f : #1e32500d;
+    out property <color> button-hover: dark ? #ffffff1c : #1e32501a;
+    out property <color> button-border: dark ? #ffffff1a : #1e32501a;
+
+    out property <color> chip-bg: dark ? #ffffff12 : #1e32500d;
+    out property <color> chip-border: dark ? #ffffff1f : #1e32501a;
+
+    out property <color> thumb: #ffffff;
+    out property <color> shadow: dark ? #00000066 : #3b4c6a2e;
+
+    // Decorative background tints.
+    out property <color> glow-a: dark ? #5b9dff18 : #ffffff40;
+    out property <color> glow-b: dark ? #4fe0c414 : #ffffff33;
+}

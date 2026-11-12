@@ -1,0 +1,27 @@
+version = 1
+
+[settings]
+step = 0.05
+smart_volume = true
+default_group = 1
+revert_secs = 20
+
+[keys]
+raise = "VolumeUp"
+lower = "VolumeDown"
+mute = "VolumeMute"
+
+[[groups]]
+id = 1
+name = "Main"
+level = 0.5
+muted = false
+processes = ["brave.exe", "Feishin.exe", "Emby.Client.WinUI.exe"]
+
+[[groups]]
+id = 2
+name = "Games"
+level = 0.5
+muted = false
+processes = ["steam.exe"]
+select_key = "Ctrl+F13"

@@ -1,0 +1,22 @@
+[package]
+name = "mixer-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GitHub Releases update checker, verifier, and installer launcher for Soundlane"
+publish = false
+
+[dependencies]
+base64 = "0.21"
+minisign-verify = "0.3"
+reqwest = { version = "0.13", default-features = false, features = [
+    "blocking",
+    "native-tls",
+] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[lints]
+workspace = true

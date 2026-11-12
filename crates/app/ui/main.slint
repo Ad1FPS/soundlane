@@ -1,0 +1,1928 @@
+// Console layout prototype. All data is filled from main.rs.
+
+import { Theme } from "theme.slint";
+import { AppRow, AppSlider, GhostIconButton, GlassPanel, HoverTip, KeyChip, PillButton, PickerAppRow, PickerDeviceRow, SectionLabel, Segmented, SoftButton, TextButton, Toggle, TooltipLayer } from "components.slint";
+import { ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+
+export struct AppEntry {
+    name: string,
+    letter: string,
+    badge-color: color,
+    percent: float,
+    known: bool,
+    icon: image,
+    has-icon: bool,
+    is-device: bool,
+}
+
+export struct Group {
+    name: string,
+    percent: float,
+    apps: [AppEntry],
+}
+
+export struct PickerApp {
+    name: string,
+    letter: string,
+    badge-color: color,
+    icon: image,
+    has-icon: bool,
+    added: bool,
+}
+
+export struct PickerDevice {
+    name: string,
+    detail: string,
+    is-default: bool,
+    added: bool,
+}
+
+// Small always-on-top volume pill. The window background is transparent so the
+// rounded pill can float over whatever is behind it; `opaque-fallback` is kept
+// for platforms whose windowing backend cannot composite per-pixel alpha.
+export component OverlayWindow inherits Window {
+    title: "Soundlane Overlay";
+    no-frame: true;
+    always-on-top: true;
+    preferred-width: 320px;
+    preferred-height: 64px;
+    width: 320px;
+    height: 64px;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 13px;
+    background: root.opaque-fallback ? (Theme.dark ? #222a42 : #ffffff) : transparent;
+
+    in property <bool> dark-theme: true;
+    in property <bool> opaque-fallback: false;
+    in property <string> group-name: "Main";
+    in property <float> level: 0.49;
+    in property <int> percent: 49;
+    in property <bool> muted: false;
+    // 0 hides the pill, 1 shows it. The timer in overlay.rs drives these.
+    in-out property <float> fade: 0;
+    in property <bool> hiding: false;
+    // Offscreen demos render one frame, so they bypass the fade animation.
+    in property <bool> demo-static: false;
+
+    init => {
+        Theme.dark = root.dark-theme;
+    }
+
+    changed dark-theme => {
+        Theme.dark = root.dark-theme;
+    }
+
+    pill := Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 16px;
+        background: Theme.dark ? #222a42d9 : #ffffffd9;
+        border-width: 1px;
+        border-color: Theme.dark ? #ffffff26 : #1e32501f;
+        opacity: root.demo-static ? 1.0 : root.fade;
+        animate opacity {
+            duration: root.hiding ? 300ms : 150ms;
+            easing: ease-out;
+        }
+
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 14px;
+            cross-axis-alignment: center;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 7px;
+
+                Text {
+                    text: root.group-name;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.track;
+
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * Math.max(0.0, Math.min(1.0, root.level));
+                        height: 100%;
+                        border-radius: parent.border-radius;
+                        background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent2 100%);
+                    }
+                }
+            }
+
+            VerticalLayout {
+                width: 62px;
+                spacing: 1px;
+                alignment: center;
+
+                Text {
+                    text: root.percent + "%";
+                    color: root.muted ? Theme.faint : Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+
+                if root.muted : Text {
+                    text: "Muted";
+                    color: Theme.danger;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Soundlane";
+    icon: @image-url("../assets/icon-256.png");
+    preferred-width: 1040px;
+    preferred-height: 880px;
+    min-width: 900px;
+    min-height: 600px;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 13px;
+
+    in-out property <[Group]> groups: [];
+    in property <[string]> group-names: [];
+    in-out property <int> selected-index: 0;
+    in-out property <bool> muted: false;
+
+    // Small dismissible strip shown above the console panel.
+    in-out property <string> status-text: "";
+    // Persistent hook-health warning, empty when capture is fine.
+    in-out property <string> warning-text: "";
+    // About-area hook health line, for example "Key capture: active".
+    in property <string> capture-state-text: "Key capture: active";
+    in property <bool> capture-state-ok: true;
+
+    // Tighter spacing when the window is short or a strip is visible.
+    private property <bool> compact: root.height < 600px || root.status-text != "" || root.warning-text != "";
+    // The centre panel keeps comfortable side padding, but gives it back to
+    // the content at the 900px minimum so the rails stay 240 + 330 wide.
+    private property <length> gutter: root.width < 980px ? 14px : 24px;
+
+    // Real settings, bound from the persisted configuration.
+    in-out property <float> volume-step: 5;
+    in-out property <float> volume-step-slider: 21.05263;
+    in-out property <bool> smart-volume: true;
+    in-out property <bool> keep-balance: false;
+    in-out property <int> default-group-index: 0;
+    in-out property <int> theme-mode: 0;
+    in-out property <bool> dark-theme: true;
+    in-out property <float> revert-seconds: 60;
+    in-out property <float> revert-slider: 50.0;
+    in-out property <bool> volume-overlay: true;
+    in-out property <bool> mute-chime: true;
+    in-out property <int> chime-volume: 55;
+    in-out property <float> chime-volume-slider: 55.0;
+    in-out property <bool> launch-on-startup: false;
+    in-out property <bool> start-in-tray: true;
+    in-out property <bool> close-to-tray: true;
+    in-out property <bool> auto-update-check: true;
+    in property <string> app-version: "";
+
+    // Update view shared by the About section and the bottom update bar.
+    in property <string> update-status-text: "";
+    in property <string> update-button-label: "Check for updates";
+    in property <bool> update-button-enabled: true;
+    in property <bool> update-bar-visible: false;
+    in property <string> update-bar-text: "";
+    in property <bool> update-install-enabled: false;
+    in property <bool> update-progress-visible: false;
+    in property <float> update-progress: 0;
+    in property <bool> update-progress-indeterminate: false;
+    in property <string> key-raise: "Volume Up";
+    in property <string> key-lower: "Volume Down";
+    in property <string> key-mute: "Volume Mute";
+
+    // 0 = idle, 1 = raise, 2 = lower, 3 = mute, 4 = group select key.
+    in-out property <int> capture-target: 0;
+    // Prettified select key of the selected group, or "none".
+    in property <string> select-key: "none";
+    in property <bool> select-key-set: false;
+    // True when the select key has no modifier, so the hint is shown.
+    in property <bool> select-key-plain: false;
+
+    // Add-app / add-device modal. 0 = closed, 1 = apps, 2 = devices.
+    in-out property <int> picker-mode: 0;
+    in-out property <bool> picker-loading: false;
+    in-out property <string> picker-loading-text: "Looking for apps...";
+    in property <[PickerApp]> picker-apps: [];
+    in property <[PickerDevice]> picker-devices: [];
+    in-out property <string> picker-exe-input: "";
+
+    // Inline group rename in the selected group header.
+    in-out property <bool> renaming: false;
+    in-out property <string> rename-text: "";
+
+    callback group-selected(int);
+    callback group-volume-changed(int, float);
+    callback group-volume-released(int, float);
+    callback group-add-requested();
+    callback group-delete-requested();
+    callback mute-clicked();
+    callback app-removed(int, int);
+    callback add-app-requested();
+    callback add-device-requested();
+    callback picker-close-requested();
+    callback picker-app-picked(int);
+    callback picker-device-picked(int);
+    callback picker-add-typed(string);
+    callback picker-browse-requested();
+    callback group-rename-requested();
+    callback group-rename-committed(string);
+    callback group-rename-cancelled();
+    callback key-chip-clicked(int);
+    callback select-key-requested();
+    callback select-key-cleared();
+    callback reset-keys-requested();
+    callback step-slider-changed(float);
+    callback smart-volume-changed(bool);
+    callback keep-balance-changed(bool);
+    callback default-group-changed(int);
+    callback revert-changed(float);
+    callback overlay-changed(bool);
+    callback chime-changed(bool);
+    callback chime-volume-changed(int);
+    callback launch-on-startup-changed(bool);
+    callback start-in-tray-changed(bool);
+    callback close-to-tray-changed(bool);
+    callback auto-update-check-changed(bool);
+    callback update-check-requested();
+    callback update-install-requested();
+    callback update-later-requested();
+    callback theme-changed(int);
+    callback warning-dismissed();
+
+    // Keep the custom theme and the standard widgets' palette in sync. The
+    // std-widgets ComboBox otherwise follows the Windows color scheme.
+    init => {
+        Theme.dark = root.dark-theme;
+        Palette.color-scheme = root.dark-theme ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    changed dark-theme => {
+        Theme.dark = root.dark-theme;
+        Palette.color-scheme = root.dark-theme ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // The std-widgets ComboBox follows Palette.color-scheme, which is kept in
+    // sync above. Its exact accent and border still come from the platform
+    // style, so it is only an approximate match for Midnight/Frosted.
+
+    forward-focus: key-handler;
+
+    key-handler := FocusScope {
+    capture-key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            if (root.renaming) {
+                root.group-rename-cancelled();
+                return accept;
+            }
+            if (root.picker-mode != 0) {
+                root.picker-close-requested();
+                return accept;
+            }
+        }
+        reject
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(135deg, Theme.window-bg-start 0%, Theme.window-bg-end 100%);
+    }
+
+    VerticalLayout {
+        x: 12px;
+        y: 12px;
+        width: parent.width - 24px;
+        height: parent.height - 24px;
+        spacing: 8px;
+
+        if root.warning-text != "" : Rectangle {
+            height: 46px;
+            border-radius: 9px;
+            background: Theme.warning-bg;
+            border-width: 1px;
+            border-color: Theme.warning-border;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+
+                Text {
+                    text: root.warning-text;
+                    color: Theme.warning-fg;
+                    font-size: 12px;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: warning-dismiss.has-hover ? Theme.button-bg : transparent;
+
+                    warning-dismiss := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.warning-text = "";
+                            root.warning-dismissed();
+                        }
+                    }
+
+                    Text {
+                        text: "x";
+                        width: 100%;
+                        height: 100%;
+                        color: warning-dismiss.has-hover ? Theme.danger : Theme.warning-fg;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if root.status-text != "" : Rectangle {
+            height: 30px;
+            border-radius: 9px;
+            background: Theme.button-bg;
+            border-width: 1px;
+            border-color: Theme.button-border;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+
+                Text {
+                    text: root.status-text;
+                    color: Theme.text;
+                    font-size: 12px;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: dismiss.has-hover ? Theme.button-bg : transparent;
+
+                    dismiss := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.status-text = ""; }
+                    }
+
+                    Text {
+                        text: "x";
+                        width: 100%;
+                        height: 100%;
+                        color: dismiss.has-hover ? Theme.danger : Theme.faint;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            width: 100%;
+            vertical-stretch: 1;
+            spacing: 12px;
+
+            // ------------------------------------------------------------ left rail
+            GlassPanel {
+                width: 240px;
+                horizontal-stretch: 0;
+                corner-radius: 16px;
+
+                VerticalLayout {
+                    width: 100%;
+                    height: 100%;
+                    padding: 16px;
+                    spacing: 8px;
+
+                    SectionLabel {
+                        text: "GROUPS";
+                        height: 14px;
+                    }
+
+                    for group[index] in root.groups : Rectangle {
+                        height: 56px;
+                        border-radius: 12px;
+                        background: index == root.selected-index
+                            ? (select.has-hover ? Theme.selected-hover : Theme.selected)
+                            : (select.has-hover ? Theme.card-hover : Theme.card-fill);
+                        border-width: 1px;
+                        border-color: index == root.selected-index
+                            ? Theme.selected-border
+                            : Theme.card-border;
+
+                        select := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.selected-index = index;
+                                root.group-selected(index);
+                            }
+                            double-clicked => {
+                                root.selected-index = index;
+                                root.group-selected(index);
+                                root.group-rename-requested();
+                            }
+                        }
+
+                        if index == root.selected-index : Rectangle {
+                            x: 0;
+                            y: 10px;
+                            width: 3px;
+                            height: 36px;
+                            border-radius: 2px;
+                            background: Theme.accent;
+                        }
+
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 4px;
+
+                            HorizontalLayout {
+                                height: 18px;
+                                spacing: 6px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: group.name;
+                                    color: Theme.text;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                if root.muted && index == root.selected-index : Rectangle {
+                                    height: 16px;
+                                    border-radius: 6px;
+                                    background: Theme.amber-bg;
+                                    border-width: 1px;
+                                    border-color: Theme.amber-border;
+
+                                    HorizontalLayout {
+                                        padding-left: 5px;
+                                        padding-right: 5px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: "muted";
+                                            color: Theme.amber;
+                                            font-size: 9px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                if !(root.muted && index == root.selected-index) : Text {
+                                    text: Math.round(group.percent) + "%";
+                                    color: Theme.accent;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            AppSlider {
+                                height: 14px;
+                                track-height: 4px;
+                                thumb-size: 10px;
+                                gradient: true;
+                                value: group.percent;
+                                changed(v) => { root.group-volume-changed(index, v); }
+                                released(v) => { root.group-volume-released(index, v); }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+
+                    SoftButton {
+                        text: "Add group";
+                        plus: true;
+                        width: 100%;
+                        height: 36px;
+                        corner-radius: 10px;
+                        label-size: 12px;
+                        clicked => { root.group-add-requested(); }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- center
+            // Fixed rails are 240 px and 330 px with two 12 px gaps.
+            GlassPanel {
+                width: parent.width - 594px;
+                horizontal-stretch: 0;
+                corner-radius: 16px;
+
+                VerticalLayout {
+                    width: 100%;
+                    height: 100%;
+                    spacing: 0;
+
+                    // ------------------------------------------------------ header
+                    HorizontalLayout {
+                        width: 100%;
+                        padding: root.gutter;
+                        padding-bottom: 20px;
+                        spacing: root.width < 980px ? 8px : 12px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: root.groups.length > 0 ? Math.round(root.groups[root.selected-index].percent) + "%" : "0%";
+                            color: root.muted ? Theme.faint : Theme.text;
+                            font-size: root.width < 980px ? 40px : 60px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            spacing: 2px;
+                            alignment: center;
+
+                            Text {
+                                text: root.width < 980px ? "GROUP" : "SELECTED GROUP";
+                                color: Theme.muted;
+                                font-size: 10px;
+                                font-weight: 600;
+                                letter-spacing: 0.5px;
+                                overflow: elide;
+                            }
+
+                            if root.renaming : FocusScope {
+                                height: 30px;
+                                forward-focus: rename-edit;
+                                init => { self.focus(); }
+
+                                rename-edit := LineEdit {
+                                    height: 30px;
+                                    text <=> root.rename-text;
+                                    accepted => { root.group-rename-committed(root.rename-text); }
+                                    changed has-focus => {
+                                        if (!self.has-focus && root.renaming) {
+                                            root.group-rename-committed(root.rename-text);
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !root.renaming : HorizontalLayout {
+                                spacing: 4px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: root.groups.length > 0 ? root.groups[root.selected-index].name : "";
+                                    color: Theme.text;
+                                    font-size: root.width < 980px ? 16px : 20px;
+                                    font-weight: 600;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                }
+
+                                if root.width >= 980px && root.groups.length > 0 : GhostIconButton {
+                                    icon: 2;
+                                    button-size: 24px;
+                                    tooltip-kind: 2;
+                                    clicked => { root.group-rename-requested(); }
+                                }
+                            }
+                        }
+
+                        // Keep the actions attached to the header. On narrow
+                        // windows they stack so the group name keeps its room.
+                        if root.width >= 980px : HorizontalLayout {
+                            spacing: 6px;
+                            cross-axis-alignment: center;
+
+                            PillButton {
+                                text: root.muted ? "Muted" : "Mute";
+                                active: root.muted;
+                                clicked => { root.mute-clicked(); }
+                            }
+
+                            if root.groups.length > 0 : GhostIconButton {
+                                icon: 1;
+                                button-size: 32px;
+                                tooltip-kind: 1;
+                                clicked => { root.group-delete-requested(); }
+                            }
+                        }
+
+                        if root.width < 980px : VerticalLayout {
+                            spacing: 4px;
+                            alignment: center;
+
+                            PillButton {
+                                text: root.muted ? "Muted" : "Mute";
+                                active: root.muted;
+                                clicked => { root.mute-clicked(); }
+                            }
+
+                            if root.groups.length > 0 : GhostIconButton {
+                                icon: 1;
+                                button-size: 32px;
+                                tooltip-kind: 1;
+                                clicked => { root.group-delete-requested(); }
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------- level slider
+                    VerticalLayout {
+                        width: 100%;
+                        padding-left: root.gutter;
+                        padding-right: root.gutter;
+                        spacing: 0;
+
+                        AppSlider {
+                            height: 34px;
+                            track-height: 8px;
+                            thumb-size: 20px;
+                            gradient: true;
+                            value: root.groups.length > 0 ? root.groups[root.selected-index].percent : 0.0;
+                            changed(v) => {
+                                if (root.groups.length > 0) {
+                                    root.group-volume-changed(root.selected-index, v);
+                                }
+                            }
+                            released(v) => {
+                                if (root.groups.length > 0) {
+                                    root.group-volume-released(root.selected-index, v);
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 3px;
+                        }
+
+                        HorizontalLayout {
+                            height: 12px;
+
+                            Text {
+                                text: "0";
+                                horizontal-stretch: 1;
+                                color: Theme.faint;
+                                font-size: 10px;
+                                horizontal-alignment: left;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: "50";
+                                horizontal-stretch: 1;
+                                color: Theme.faint;
+                                font-size: 10px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: "100";
+                                horizontal-stretch: 1;
+                                color: Theme.faint;
+                                font-size: 10px;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 24px;
+                    }
+
+                    // ---------------------------------------------- section header
+                    HorizontalLayout {
+                        width: 100%;
+                        height: 16px;
+                        padding-left: root.gutter;
+                        padding-right: root.gutter;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+
+                        SectionLabel {
+                            text: "APPS AND DEVICES";
+                            horizontal-stretch: 1;
+                        }
+
+                        Text {
+                            text: root.groups.length == 0
+                                ? "0 items"
+                                : (root.groups[root.selected-index].apps.length == 1
+                                    ? "1 item"
+                                    : root.groups[root.selected-index].apps.length + " items");
+                            color: Theme.faint;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 10px;
+                    }
+
+                    // -------------------------------------------------- list area
+                    if root.groups.length > 0 && root.groups[root.selected-index].apps.length == 0 : Rectangle {
+                        width: 100%;
+                        vertical-stretch: 1;
+
+                        VerticalLayout {
+                            width: 100%;
+                            height: 100%;
+                            alignment: center;
+                            cross-axis-alignment: center;
+                            spacing: 8px;
+
+                            Rectangle {
+                                width: 52px;
+                                height: 52px;
+                                border-radius: 26px;
+                                background: Theme.chip-bg;
+                                border-width: 1px;
+                                border-color: Theme.chip-border;
+
+                                Path {
+                                    x: (parent.width - 18px) / 2;
+                                    y: (parent.height - 18px) / 2;
+                                    width: 18px;
+                                    height: 18px;
+                                    viewbox-width: 18;
+                                    viewbox-height: 18;
+                                    fill: transparent;
+                                    stroke: Theme.muted;
+                                    stroke-width: 1.5px;
+                                    commands: "M 9 3 L 9 15 M 3 9 L 15 9";
+                                }
+                            }
+
+                            Text {
+                                text: "No apps or devices in this group yet";
+                                color: Theme.muted;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: "Use Add app to pick a running program";
+                                color: Theme.faint;
+                                font-size: 11px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.groups.length > 0 && root.groups[root.selected-index].apps.length > 0 : VerticalLayout {
+                        width: 100%;
+                        vertical-stretch: 1;
+                        padding-left: root.gutter;
+                        padding-right: root.gutter;
+                        spacing: 8px;
+                        alignment: start;
+
+                        for app[i] in root.groups[root.selected-index].apps : AppRow {
+                            name: app.name;
+                            letter: app.letter;
+                            badge-color: app.badge-color;
+                            icon: app.icon;
+                            has-icon: app.has-icon;
+                            percent: app.percent;
+                            known: app.known;
+                            is-device: app.is-device;
+                            removed => { root.app-removed(root.selected-index, i); }
+                        }
+                    }
+
+                    // ------------------------------------------------- bottom area
+                    Rectangle {
+                        width: 100%;
+                        height: 1px;
+                        background: Theme.hairline;
+                    }
+
+                    HorizontalLayout {
+                        width: 100%;
+                        padding-left: root.gutter;
+                        padding-right: root.gutter;
+                        padding-top: 16px;
+                        padding-bottom: 12px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            spacing: 2px;
+                            alignment: center;
+
+                            Text {
+                                text: "Select key";
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.width < 980px
+                                    ? "Optional: switch group"
+                                    : "Optional: press it to switch to this group";
+                                color: Theme.faint;
+                                font-size: 11px;
+                                width: 100%;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                        }
+
+                        KeyChip {
+                            text: root.capture-target == 4
+                                ? "Press a key..."
+                                : (root.select-key-set ? root.select-key : "None");
+                            capturing: root.capture-target == 4;
+                            clicked => { root.select-key-requested(); }
+                        }
+
+                        if root.select-key-set && root.capture-target != 4 : GhostIconButton {
+                            icon: 0;
+                            button-size: 24px;
+                            tooltip-kind: 3;
+                            clicked => { root.select-key-cleared(); }
+                        }
+                    }
+
+                    if root.select-key-set && root.select-key-plain && root.capture-target != 4 : HorizontalLayout {
+                        width: 100%;
+                        padding-left: root.gutter;
+                        padding-right: root.gutter;
+                        padding-bottom: 8px;
+
+                        Text {
+                            text: "Tip: add Ctrl or Alt so this key still works in other apps.";
+                            color: Theme.faint;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 4px;
+                    }
+
+                    HorizontalLayout {
+                        width: 100%;
+                        padding-left: root.gutter;
+                        padding-right: root.gutter;
+                        padding-bottom: 20px;
+                        spacing: 12px;
+
+                        SoftButton {
+                            text: "Add app";
+                            accent: true;
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            corner-radius: 10px;
+                            label-size: 12px;
+                            clicked => { root.add-app-requested(); }
+                        }
+
+                        SoftButton {
+                            text: "Add device";
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            corner-radius: 10px;
+                            label-size: 12px;
+                            clicked => { root.add-device-requested(); }
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ right column
+            GlassPanel {
+                width: 330px;
+                horizontal-stretch: 0;
+                corner-radius: 16px;
+
+                // The whole settings column scrolls when the window is short.
+                // Fluent's scrollbar is a 2 px thumb that only shows when the
+                // content overflows; the padding keeps it off the controls.
+                settings-scroll := ScrollView {
+                    width: 100%;
+                    height: 100%;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                    VerticalLayout {
+                        width: 100%;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 12px;
+                        spacing: 0;
+
+                        // ---------------------------------------------------------- KEYS
+                        SectionLabel {
+                            text: "KEYS";
+                            height: 14px;
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        HorizontalLayout {
+                            height: 28px;
+                            spacing: 16px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "Raise";
+                                color: Theme.text;
+                                font-size: 13px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            KeyChip {
+                                text: root.capture-target == 1 ? "Press a key..." : root.key-raise;
+                                capturing: root.capture-target == 1;
+                                clicked => { root.key-chip-clicked(1); }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        HorizontalLayout {
+                            height: 28px;
+                            spacing: 16px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "Lower";
+                                color: Theme.text;
+                                font-size: 13px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            KeyChip {
+                                text: root.capture-target == 2 ? "Press a key..." : root.key-lower;
+                                capturing: root.capture-target == 2;
+                                clicked => { root.key-chip-clicked(2); }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        HorizontalLayout {
+                            height: 28px;
+                            spacing: 16px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "Mute";
+                                color: Theme.text;
+                                font-size: 13px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            KeyChip {
+                                text: root.capture-target == 3 ? "Press a key..." : root.key-mute;
+                                capturing: root.capture-target == 3;
+                                clicked => { root.key-chip-clicked(3); }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        Rectangle {
+                            height: 18px;
+
+                            TextButton {
+                                x: parent.width - self.width;
+                                width: 86px;
+                                height: 18px;
+                                text: "Reset keys";
+                                clicked => { root.reset-keys-requested(); }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.hairline;
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        // ----------------------------------------------------- BEHAVIOUR
+                        SectionLabel {
+                            text: "BEHAVIOUR";
+                            height: 14px;
+                        }
+
+                        Rectangle {
+                            height: 8px;
+                        }
+
+                        // Label row 20 px + 6 px + control. The description lives
+                        // in the row tooltip, so the block height never changes.
+                        HoverTip {
+                            height: 46px;
+                            text: "Used when Smart volume is off. Not used while Smart volume is on.";
+
+                            VerticalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 2px;
+
+                                HorizontalLayout {
+                                    height: 18px;
+                                    spacing: 12px;
+
+                                    Text {
+                                        text: "Volume step";
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: Math.round(root.volume-step) + " %";
+                                        width: 52px;
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                        opacity: root.smart-volume ? 0.45 : 1.0;
+                                    }
+                                }
+
+                                AppSlider {
+                                    height: 26px;
+                                    track-height: 6px;
+                                    thumb-size: 14px;
+                                    enabled: !root.smart-volume;
+                                    value: root.volume-step-slider;
+                                    changed(v) => {
+                                        root.volume-step-slider = v;
+                                        root.volume-step = Math.round(1.0 + v * 19.0 / 100.0);
+                                        root.step-slider-changed(v);
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 28px;
+                            text: "Bigger steps at high volume, smaller at low volume, like the original mixer.";
+
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: "Smart volume";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Toggle {
+                                    checked <=> root.smart-volume;
+                                    toggled(v) => { root.smart-volume-changed(v); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 28px;
+                            text: "Keep each app's relative volume inside the group when you change it.";
+
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: "Keep app balance";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Toggle {
+                                    checked <=> root.keep-balance;
+                                    toggled(v) => { root.keep-balance-changed(v); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 46px;
+                            text: "The group the knob controls after the revert time or at start.";
+
+                            VerticalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 2px;
+
+                                Text {
+                                    text: "Default group";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    height: 18px;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle {
+                                    height: 26px;
+                                    border-radius: 8px;
+                                    clip: true;
+
+                                    ComboBox {
+                                        width: 100%;
+                                        height: 100%;
+                                        model: root.group-names;
+                                        current-index <=> root.default-group-index;
+                                        selected(value) => { root.default-group-changed(root.default-group-index); }
+                                    }
+
+                                    // The platform ComboBox has its own small corners; this
+                                    // clean 8 px outline ties it to the key chips.
+                                    Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        background: transparent;
+                                        border-radius: 8px;
+                                        border-width: 1px;
+                                        border-color: Theme.chip-border;
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 46px;
+                            text: "Seconds until the selection falls back to the default group.";
+
+                            VerticalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 2px;
+
+                                HorizontalLayout {
+                                    height: 18px;
+                                    spacing: 12px;
+
+                                    Text {
+                                        text: "Revert selection after";
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: root.revert-seconds <= 0.0 ? "Never" : Math.round(root.revert-seconds) + " s";
+                                        width: 52px;
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                AppSlider {
+                                    height: 26px;
+                                    track-height: 6px;
+                                    thumb-size: 14px;
+                                    value: root.revert-slider;
+                                    changed(v) => {
+                                        root.revert-slider = v;
+                                        root.revert-seconds = Math.round(v * 120.0 / 100.0);
+                                        root.revert-changed(v);
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 28px;
+                            text: "Show a small volume popup when you change the volume.";
+
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: "Volume overlay";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                Toggle {
+                                    checked <=> root.volume-overlay;
+                                    toggled(v) => { root.overlay-changed(v); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 28px;
+                            text: "Play a short sound when you mute or unmute.";
+
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: "Mute chime";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                Toggle {
+                                    checked <=> root.mute-chime;
+                                    toggled(v) => { root.chime-changed(v); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 46px;
+                            text: "How loud the mute/unmute sound is. 0 turns it off.";
+
+                            VerticalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 2px;
+
+                                HorizontalLayout {
+                                    height: 18px;
+                                    spacing: 12px;
+                                    opacity: root.mute-chime ? 1.0 : 0.45;
+
+                                    Text {
+                                        text: "Chime volume";
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: root.chime-volume + " %";
+                                        width: 52px;
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                AppSlider {
+                                    height: 26px;
+                                    track-height: 6px;
+                                    thumb-size: 14px;
+                                    enabled: root.mute-chime;
+                                    value: root.chime-volume-slider;
+                                    changed(v) => {
+                                        root.chime-volume-slider = v;
+                                        root.chime-volume = Math.round(v / 5.0) * 5;
+                                    }
+                                    released(v) => {
+                                        root.chime-volume = Math.round(v / 5.0) * 5;
+                                        root.chime-volume-slider = Math.round(v / 5.0) * 5.0;
+                                        root.chime-volume-changed(root.chime-volume);
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.hairline;
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        // -------------------------------------------------------- SYSTEM
+                        SectionLabel {
+                            text: "SYSTEM";
+                            height: 14px;
+                        }
+
+                        Rectangle {
+                            height: 8px;
+                        }
+
+                        HoverTip {
+                            height: 28px;
+                            text: "Start Soundlane when you sign in to Windows.";
+
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: "Launch on startup";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                Toggle {
+                                    checked <=> root.launch-on-startup;
+                                    toggled(v) => { root.launch-on-startup-changed(v); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 28px;
+                            text: "Start Soundlane minimized to the tray.";
+
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: "Start in tray on startup";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                Toggle {
+                                    checked <=> root.start-in-tray;
+                                    toggled(v) => { root.start-in-tray-changed(v); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 28px;
+                            text: "Closing the window keeps Soundlane running in the tray.";
+
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: "Close to tray";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                Toggle {
+                                    checked <=> root.close-to-tray;
+                                    toggled(v) => { root.close-to-tray-changed(v); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 46px;
+                            text: "Choose how Soundlane looks. Auto follows the Windows theme.";
+
+                            VerticalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 2px;
+
+                                Text {
+                                    text: "Theme";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    height: 18px;
+                                    vertical-alignment: center;
+                                }
+
+                                Segmented {
+                                    height: 26px;
+                                    options: ["Dark", "Light", "Auto"];
+                                    current-index: root.theme-mode;
+                                    selected(index) => {
+                                        root.theme-mode = index;
+                                        root.dark-theme = index != 1;
+                                        root.theme-changed(index);
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.hairline;
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                        }
+
+                        // --------------------------------------------------------- ABOUT
+                        SectionLabel {
+                            text: "ABOUT";
+                            height: 14px;
+                        }
+
+                        Rectangle {
+                            height: 8px;
+                        }
+
+                        HorizontalLayout {
+                            height: 16px;
+                            spacing: 6px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "Soundlane";
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: root.app-version;
+                                color: Theme.muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                        }
+
+                        Rectangle {
+                            height: 8px;
+                        }
+
+                        HorizontalLayout {
+                            height: 14px;
+                            spacing: 7px;
+                            cross-axis-alignment: center;
+
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: root.capture-state-ok ? Theme.accent2 : Theme.danger;
+                            }
+
+                            Text {
+                                text: root.capture-state-text;
+                                color: Theme.muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                        }
+
+                        if root.update-status-text != "" : Text {
+                            text: root.update-status-text;
+                            color: Theme.faint;
+                            font-size: 11px;
+                            height: 15px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Rectangle {
+                            height: 8px;
+                        }
+
+                        SoftButton {
+                            text: root.update-button-label;
+                            enabled: root.update-button-enabled;
+                            height: 32px;
+                            clicked => { root.update-check-requested(); }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HoverTip {
+                            height: 28px;
+                            text: "Check for updates when Soundlane starts.";
+
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 100%;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: "Check automatically";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                Toggle {
+                                    checked <=> root.auto-update-check;
+                                    toggled(v) => { root.auto-update-check-changed(v); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+                    }
+                }
+            }
+        }
+
+    // Bottom update bar; shares the model with the About section.
+    if root.update-bar-visible : Rectangle {
+        height: 40px;
+        border-radius: 9px;
+        background: Theme.button-bg;
+        border-width: 1px;
+        border-color: Theme.button-border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: Theme.shadow;
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 6px;
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            Text {
+                text: root.update-bar-text;
+                color: Theme.text;
+                font-size: 12px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            SoftButton {
+                text: "Install and restart";
+                accent: true;
+                enabled: root.update-install-enabled;
+                width: 132px;
+                height: 28px;
+                clicked => { root.update-install-requested(); }
+            }
+
+            if !root.update-progress-visible : TextButton {
+                text: "Later";
+                width: 54px;
+                clicked => { root.update-later-requested(); }
+            }
+        }
+
+        if root.update-progress-visible : Rectangle {
+            x: 10px;
+            y: parent.height - 3px;
+            width: parent.width - 20px;
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.track;
+
+            Rectangle {
+                x: 0;
+                width: root.update-progress-indeterminate
+                    ? parent.width * 0.35
+                    : Math.max(0px, parent.width * root.update-progress / 100.0);
+                height: 100%;
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+        }
+    }
+
+    }
+
+    // ------------------------------------------------------------ picker modal
+    if root.picker-mode != 0 : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #060a1599;
+
+        backdrop := TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { root.picker-close-requested(); }
+        }
+
+        Rectangle {
+            x: Math.max(20px, (root.width - self.width) / 2);
+            y: Math.max(20px, (root.height - self.height) / 2);
+            width: Math.min(560px, root.width - 40px);
+            height: Math.min(470px, root.height - 40px);
+            border-radius: 16px;
+            background: Theme.dark ? #1b2338 : #f7faff;
+            border-width: 1px;
+            border-color: Theme.panel-border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000066;
+
+            // Swallow clicks inside the dialog so they do not dismiss it.
+            block := TouchArea {
+                width: 100%;
+                height: 100%;
+            }
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+
+                    Text {
+                        text: root.picker-mode == 1 ? "Add application" : "Add output device";
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 7px;
+                        background: close-picker.has-hover ? Theme.button-bg : transparent;
+
+                        close-picker := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.picker-close-requested(); }
+                        }
+
+                        Text {
+                            text: "x";
+                            width: 100%;
+                            height: 100%;
+                            color: close-picker.has-hover ? Theme.danger : Theme.faint;
+                            font-size: 14px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if root.picker-mode == 1 : Text {
+                    text: "Only apps that are currently playing sound are listed. Start playing something in the app if it is missing.";
+                    color: Theme.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                if root.picker-loading : Text {
+                    text: root.picker-loading-text;
+                    color: Theme.faint;
+                    font-size: 12px;
+                    height: 210px;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+
+                if !root.picker-loading && root.picker-mode == 1 : ScrollView {
+                    vertical-stretch: 1;
+                    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                    VerticalLayout {
+                        width: 100%;
+                        spacing: 2px;
+
+                        for app[i] in root.picker-apps : PickerAppRow {
+                            name: app.name;
+                            letter: app.letter;
+                            badge-color: app.badge-color;
+                            icon: app.icon;
+                            has-icon: app.has-icon;
+                            added: app.added;
+                            picked => { root.picker-app-picked(i); }
+                        }
+
+                        if root.picker-apps.length == 0 : Text {
+                            text: "No app is playing sound right now.";
+                            color: Theme.faint;
+                            font-size: 12px;
+                            height: 100px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                if !root.picker-loading && root.picker-mode == 2 : ScrollView {
+                    vertical-stretch: 1;
+                    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                    VerticalLayout {
+                        width: 100%;
+                        spacing: 2px;
+
+                        for device[i] in root.picker-devices : PickerDeviceRow {
+                            name: device.name;
+                            detail: device.detail;
+                            is-default: device.is-default;
+                            added: device.added;
+                            picked => { root.picker-device-picked(i); }
+                        }
+
+                        if root.picker-devices.length == 0 : Text {
+                            text: "No active output device was found.";
+                            color: Theme.faint;
+                            font-size: 12px;
+                            height: 100px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                if root.picker-mode == 1 : HorizontalLayout {
+                    spacing: 8px;
+
+                    LineEdit {
+                        text <=> root.picker-exe-input;
+                        placeholder-text: "Or type an exe name";
+                        height: 32px;
+                        horizontal-stretch: 1;
+                        accepted => { root.picker-add-typed(root.picker-exe-input); }
+                    }
+
+                    SoftButton {
+                        text: "Add";
+                        accent: true;
+                        width: 64px;
+                        height: 32px;
+                        clicked => { root.picker-add-typed(root.picker-exe-input); }
+                    }
+                }
+
+                if root.picker-mode == 1 : SoftButton {
+                    text: "Browse for .exe...";
+                    height: 32px;
+                    clicked => { root.picker-browse-requested(); }
+                }
+            }
+        }
+    }
+
+    // Tooltips live above every panel, including the settings scroll view, so
+    // the settings column can never clip a bubble.
+    TooltipLayer { }
+}
+}

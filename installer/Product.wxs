@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Soundlane - per-machine WiX 3 installer.
+
+  Build with tools/build-msi.ps1. The following preprocessor variables are
+  supplied by candle:
+    ProductVersion  x.y.z version from Cargo.toml
+    ExePath         path to the release soundlane.exe
+    IconPath        path to crates/app/assets/icon.ico
+
+  The installer intentionally has no UI sequence beyond the standard progress
+  dialog, so a silent or passive (/passive) update install works unattended.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+
+  <Product Id="*"
+           Name="Soundlane"
+           Language="1033"
+           Version="$(var.ProductVersion)"
+           Manufacturer="Ad1FPS"
+           UpgradeCode="ED13B4AC-3C13-46FE-AA08-D5A3CD1B28A1">
+
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64"
+             Description="Per-group volume control for the keyboard knob"
+             Comments="Soundlane by Ad1FPS" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Soundlane is already installed. Uninstall it before installing this older version."
+                  Schedule="afterInstallExecute" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Add/Remove Programs branding. -->
+    <Icon Id="ProductIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="ARPCOMMENTS" Value="Soundlane: keyboard-controlled per-app and per-device volume groups." />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Ad1FPS/soundlane" />
+
+    <!--
+      Ask a running copy to close before replacing files. The app is also
+      closed by the updater before it launches msiexec, but this covers a
+      manual upgrade/uninstall while the app is still in the tray. Close to
+      tray means WM_CLOSE only hides the window, so terminate after a short
+      grace period rather than leaving the executable locked.
+    -->
+    <util:CloseApplication Id="CloseRunningSoundlane"
+                           Target="soundlane.exe"
+                           CloseMessage="yes"
+                           PromptToContinue="no"
+                           RebootPrompt="no"
+                           TerminateProcess="0"
+                           Timeout="5" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="Soundlane" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Soundlane" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="MainExecutable"
+                 Guid="{D8AF258D-44F5-463A-ABC3-FFC0515A7E62}"
+                 Win64="yes">
+        <File Id="SoundlaneExe"
+              Name="soundlane.exe"
+              Source="$(var.ExePath)"
+              KeyPath="yes" />
+      </Component>
+
+      <!-- Keep the current user's Run value from outliving the application. -->
+      <Component Id="AutostartCleanup"
+                 Guid="{BD4B7E3F-5590-4893-8F35-2AFBE8321513}">
+        <RegistryValue Root="HKCU"
+                       Key="Software\Ad1FPS\Soundlane"
+                       Name="AutostartCleanup"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+        <RemoveRegistryValue Root="HKCU"
+                             Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                             Name="Soundlane" />
+        <RemoveRegistryValue Root="HKCU"
+                             Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                             Name="RustSoundMixer" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcut"
+                 Guid="{1776D898-71E6-4008-BA9F-B413E1494532}">
+        <Shortcut Id="SoundlaneStartMenuShortcut"
+                  Name="Soundlane"
+                  Description="Per-group volume control for the keyboard knob"
+                  Target="[INSTALLFOLDER]soundlane.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="ProductIcon" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <!-- A per-user key path keeps the shortcut component valid without a file key path. -->
+        <RegistryValue Root="HKCU"
+                       Key="Software\Ad1FPS\Soundlane"
+                       Name="StartMenuShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainFeature" Title="Soundlane" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="AutostartCleanup" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+
+  </Product>
+</Wix>

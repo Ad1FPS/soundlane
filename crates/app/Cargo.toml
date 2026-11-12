@@ -1,0 +1,31 @@
+[package]
+name = "soundlane"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mixer-audio = { path = "../audio" }
+mixer-core = { path = "../core" }
+mixer-engine = { path = "../engine" }
+mixer-platform = { path = "../platform" }
+mixer-trayicon = { path = "../trayicon" }
+mixer-updater = { path = "../updater" }
+png = "0.18"
+raw-window-handle = "0.6"
+slint = { version = "1.18", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "renderer-software",
+    "renderer-femtovg",
+    "compat-1-2",
+    "raw-window-handle-06",
+] }
+tray-icon = { version = "0.26.1", default-features = false }
+
+[build-dependencies]
+embed-resource = "3.0"
+slint-build = "1.18"
+
+[lints]
+workspace = true
