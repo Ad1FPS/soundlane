@@ -2,6 +2,12 @@
 
 All notable changes to Soundlane are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); versions use `MAJOR.MINOR.PATCH`.
 
+## [0.1.2] - 2026-11-13
+
+### Changed
+
+- Smart volume steps are finer (about 11 % of the current level per knob tick instead of 20 %), for example 44 -> 49 -> 54 -> 60 -> 67 -> 74 -> 82 -> 91 -> 100.
+
 ## [0.1.1] - 2026-11-12
 
 First public release.

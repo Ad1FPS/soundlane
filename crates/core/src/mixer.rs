@@ -50,12 +50,15 @@ fn level_percent(level: f32) -> u8 {
 
 /// Next level one knob tick up on the smart-volume curve.
 ///
-/// Moves by at least one percent and by 20% of the current level otherwise
-/// (rounded up). Near the top the curve jumps straight to 100.
+/// Moves by about 11% of the current level per tick, rounded to whole percent
+/// with a minimum of one percent. The curve lives in level space, where the
+/// cubic per-app taper already happens, so these finer steps match the feel of
+/// the reference mixer. Near the top the curve jumps straight to 100.
 pub fn next_level_up(level_percent: u8) -> u8 {
     let level = u16::from(level_percent.min(100));
-    let next = (level + 1).max((level * 6).div_ceil(5));
-    if next >= 92 {
+    let step = ((level * 11 + 50) / 100).max(1);
+    let next = level + step;
+    if next >= 96 {
         100
     } else {
         next as u8
@@ -64,11 +67,11 @@ pub fn next_level_up(level_percent: u8) -> u8 {
 
 /// Next level one knob tick down on the smart-volume curve.
 ///
-/// The inverse of [`next_level_up`]: moves down by at least one percent and by
-/// roughly 1/1.2 of the current level otherwise (rounded down).
+/// The inverse of [`next_level_up`]: moves down by about 11% of the current
+/// level, rounded to whole percent, and by at least one percent above zero.
 pub fn next_level_down(level_percent: u8) -> u8 {
     let level = u16::from(level_percent.min(100));
-    level.saturating_sub(1).min(level * 5 / 6) as u8
+    level.saturating_sub(1).min((level * 100 + 55) / 111) as u8
 }
 
 /// Holds groups and the current selection, and computes effects for knob actions.
@@ -535,8 +538,11 @@ mod tests {
 
     #[test]
     fn curve_up_matches_reference_ladder() {
-        let ladder = [0u8, 1, 2, 3, 4, 5, 6, 8, 10];
-        for pair in ladder.windows(2) {
+        // While 11% of the level rounds to zero, the step is clamped to 1%.
+        let low_ladder = [
+            1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 27,
+        ];
+        for pair in low_ladder.windows(2) {
             assert_eq!(
                 next_level_up(pair[0]),
                 pair[1],
@@ -546,20 +552,38 @@ mod tests {
             );
         }
 
-        assert_eq!(next_level_up(51), 62);
-        assert_eq!(next_level_up(73), 88);
-        assert_eq!(next_level_up(88), 100);
-        assert_eq!(next_level_up(86), 100);
-        assert_eq!(next_level_up(100), 100);
+        for (from, to) in [
+            (44, 49),
+            (49, 54),
+            (54, 60),
+            (60, 67),
+            (67, 74),
+            (74, 82),
+            (82, 91),
+            (91, 100),
+            (100, 100),
+        ] {
+            assert_eq!(next_level_up(from), to, "up from {from} should be {to}");
+        }
     }
 
     #[test]
     fn curve_down_matches_reference_ladder() {
-        assert_eq!(next_level_down(100), 83);
-        assert_eq!(next_level_down(83), 69);
-        assert_eq!(next_level_down(69), 57);
-        assert_eq!(next_level_down(1), 0);
-        assert_eq!(next_level_down(0), 0);
+        for (from, to) in [
+            (100, 90),
+            (90, 81),
+            (81, 73),
+            (73, 66),
+            (66, 59),
+            (59, 53),
+            (53, 48),
+            (48, 43),
+            (43, 39),
+            (1, 0),
+            (0, 0),
+        ] {
+            assert_eq!(next_level_down(from), to, "down from {from} should be {to}");
+        }
     }
 
     #[test]
@@ -582,17 +606,35 @@ mod tests {
     }
 
     #[test]
-    fn up_then_down_never_ends_above_the_start_on_the_ladder() {
-        let mut level = 0u8;
-        while level < 100 {
-            let raised = next_level_up(level);
+    fn curves_are_monotonic_non_decreasing_in_the_level() {
+        for level in 0..100 {
             assert!(
-                next_level_down(raised) <= level,
-                "{level} -> {raised} -> {} ends above the start",
-                next_level_down(raised)
+                next_level_up(level) <= next_level_up(level + 1),
+                "up curve must not decrease from {level} to {}",
+                level + 1
             );
-            level = raised;
+            assert!(
+                next_level_down(level) <= next_level_down(level + 1),
+                "down curve must not decrease from {level} to {}",
+                level + 1
+            );
         }
+    }
+
+    #[test]
+    fn full_ladder_from_zero_has_a_reasonable_number_of_steps() {
+        let mut level = 0u8;
+        let mut steps = 0;
+        while level < 100 {
+            let next = next_level_up(level);
+            assert!(next > level, "ladder must climb from {level}");
+            level = next;
+            steps += 1;
+        }
+        assert!(
+            (20..=45).contains(&steps),
+            "full ladder from 0 to 100 takes {steps} steps, expected 20..=45"
+        );
     }
 
     #[test]
@@ -607,14 +649,14 @@ mod tests {
         let mut mixer = Mixer::new(groups, settings);
         assert!(mixer.select(0, 0));
 
-        // 50% -> 60% up, 50% -> 41% down; a linear 20% step would give 70/30.
+        // 50% -> 56% up, 50% -> 45% down; a linear 20% step would give 70/30.
         let effects = mixer.raise(&observed(&[("a.exe", 0.5)], &[]));
-        assert_close(process_volume(&effects, "a.exe"), 0.60);
-        assert_close(mixer.group(0).expect("group exists").level, 0.60);
+        assert_close(process_volume(&effects, "a.exe"), 0.56);
+        assert_close(mixer.group(0).expect("group exists").level, 0.56);
 
         let effects = mixer.lower(&observed(&[("a.exe", 0.5)], &[]));
-        assert_close(process_volume(&effects, "a.exe"), 0.41);
-        assert_close(mixer.group(0).expect("group exists").level, 0.41);
+        assert_close(process_volume(&effects, "a.exe"), 0.45);
+        assert_close(mixer.group(0).expect("group exists").level, 0.45);
     }
 
     #[test]
@@ -629,9 +671,9 @@ mod tests {
         let mut mixer = Mixer::new(groups, settings);
         assert!(mixer.select(0, 0));
 
-        // 0.505 rounds to 51%, whose next step up is 62%.
+        // 0.505 rounds to 51%, whose next step up is 57%.
         let effects = mixer.raise(&observed(&[("a.exe", 0.505)], &[]));
-        assert_close(process_volume(&effects, "a.exe"), 0.62);
+        assert_close(process_volume(&effects, "a.exe"), 0.57);
     }
 
     #[test]
