@@ -125,7 +125,7 @@ The executable is `target\release\soundlane.exe`. Run it directly, or build the 
 ```powershell
 tools\build-msi.ps1
 # or pin the version:
-tools\build-msi.ps1 -Version 0.1.2
+tools\build-msi.ps1 -Version 0.1.3
 ```
 
 The scripts read the version from `[workspace.package]` in `Cargo.toml` when `-Version` is omitted. Build output goes to the git-ignored `dist/` folder:
@@ -152,7 +152,7 @@ Releases are built and signed locally with the Tauri CLI and a minisign key. The
 $env:TAURI_CLI = 'tauri.cmd'
 $env:RSM_SIGNING_KEY = (Join-Path $env:USERPROFILE '.tauri\rsm.key')
 
-tools\make-release.ps1 -Version 0.1.2 -Repo Ad1FPS/soundlane
+tools\make-release.ps1 -Version 0.1.3 -Repo Ad1FPS/soundlane
 ```
 
 `make-release.ps1` builds the MSI and portable zip, signs the MSI with `tauri signer sign` (empty key password), and writes `dist\latest.json` in the Tauri format. The notes default to the matching `[version]` section of `CHANGELOG.md`. If the CLI or key is missing, signing is skipped with a warning and the manifest gets an empty signature; such a manifest must not be published.

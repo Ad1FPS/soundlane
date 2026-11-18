@@ -10,12 +10,12 @@ pub mod hook;
 pub mod key;
 
 pub use health::{
-    reinstall_reason, HookHealth, HookState, ReinstallReason, HOOK_MAX_AGE_MS, PROBE_INTERVAL_MS,
-    PROBE_TIMEOUT_MS,
+    reinstall_reason, ActivityGate, GateTransition, HookHealth, HookState, ReinstallReason,
+    HOOK_MAX_AGE_MS, PROBE_INTERVAL_MS, PROBE_TIMEOUT_MS,
 };
 pub use hook::{
-    lag_ms, max_lag_ms, send_probe, Bindings, HeldModifiers, InputError, KeyAction, KeyDiagnostic,
-    KeyEvent, KeyboardHook, LagSample, Result,
+    current_tick, lag_ms, last_input_tick, max_lag_ms, send_probe, Bindings, HeldModifiers,
+    InputError, KeyAction, KeyDiagnostic, KeyEvent, KeyboardHook, LagSample, Result,
 };
 pub use key::KeyCombo;
 

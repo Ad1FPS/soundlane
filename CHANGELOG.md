@@ -2,6 +2,12 @@
 
 All notable changes to Soundlane are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); versions use `MAJOR.MINOR.PATCH`.
 
+## [0.1.3] - 2026-11-18
+
+### Fixed
+
+- The keyboard hook health check no longer injects a test key press while you are away from the PC. It used to wake the monitor about every minute while the PC was locked or idle, and could keep the screen from turning off or the PC from locking and sleeping.
+
 ## [0.1.2] - 2026-11-13
 
 ### Changed

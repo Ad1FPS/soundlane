@@ -22,8 +22,9 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-    KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, LASTINPUTINFO, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN,
+    VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
@@ -203,6 +204,31 @@ pub(crate) const PROBE_EXTRA_INFO: usize = 0x5253_4D48;
 
 /// Number of real key-down events logged for diagnostics after startup.
 const FIRST_KEY_EVENTS_LOGGED: u32 = 5;
+
+/// Returns the tick of the most recent real user input, if Windows reports it.
+///
+/// This is the system idle timer (`GetLastInputInfo`). Injected input updates
+/// it too, so callers must compare it against the tick recorded right after
+/// their own injection; [`crate::health::ActivityGate`] does exactly that.
+pub fn last_input_tick() -> Option<u32> {
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `info` is a valid, writable LASTINPUTINFO whose `cbSize` is set
+    // as the API requires. On failure the structure is simply left unchanged.
+    let ok = unsafe { GetLastInputInfo(&mut info) };
+    ok.as_bool().then_some(info.dwTime)
+}
+
+/// Returns the current 32-bit `GetTickCount` millisecond tick.
+///
+/// The value wraps roughly every 49.7 days. Pair it with
+/// [`crate::health::ActivityGate`], whose comparisons wrap the same way.
+pub fn current_tick() -> u32 {
+    // SAFETY: GetTickCount has no pointer arguments or other preconditions.
+    unsafe { GetTickCount() }
+}
 
 /// Injects the harmless hook health probe: F24 down and up marked as ours.
 ///

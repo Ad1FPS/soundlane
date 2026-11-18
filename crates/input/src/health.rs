@@ -34,6 +34,101 @@ impl ReinstallReason {
     }
 }
 
+/// A real input must arrive at least this long after our probe to count.
+///
+/// The injected probe itself updates the system idle timer, so any input tick
+/// at or just around the probe's tick is our own input, not the user's.
+const REAL_INPUT_GRACE_MS: u32 = 500;
+
+/// A change in whether the activity gate allows probes, for one-shot logging.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateTransition {
+    /// Probing stopped because there has been no real user input.
+    Paused,
+    /// Probing started again because real user input was seen.
+    Resumed,
+}
+
+impl GateTransition {
+    /// Stable message used in the engine log.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Paused => "hook probe paused: no user input since the last probe",
+            Self::Resumed => "hook probe resumed: user input seen",
+        }
+    }
+}
+
+/// Decides whether real user input happened since our last probe.
+///
+/// The hook health probe injects a key, which Windows counts as user activity:
+/// it wakes the display and resets the idle timer. The gate prevents that by
+/// only allowing a probe when `GetLastInputInfo` shows the user was active
+/// after the previous probe. Its own injected input updates the idle timer to a
+/// tick at or before the tick recorded right after `SendInput`, so it never
+/// counts as real input.
+#[derive(Debug, Clone, Default)]
+pub struct ActivityGate {
+    /// Tick recorded immediately after the most recent successful probe.
+    last_probe_tick: Option<u32>,
+    /// Whether probing is currently blocked by missing user input.
+    paused: bool,
+    /// Pending one-shot transition, consumed by [`Self::take_transition`].
+    pending_transition: Option<GateTransition>,
+}
+
+impl ActivityGate {
+    /// Whether a probe may be injected, given the current idle-timer reading.
+    ///
+    /// `None` means `GetLastInputInfo` failed; probing blind is never allowed.
+    /// The first probe since startup is allowed once the API works. Afterwards
+    /// the system must have seen real input more than 500 ms after the previous
+    /// probe. All arithmetic wraps, matching the 32-bit `GetTickCount` clock,
+    /// so a rollover after 49 days is handled.
+    pub fn allows_probe(&mut self, last_input_tick: Option<u32>) -> bool {
+        let allowed = match last_input_tick {
+            None => false,
+            Some(last_input) => match self.last_probe_tick {
+                None => true,
+                // Interpret the wrapped difference as signed: input older than
+                // or equal to the probe yields a non-positive (or huge, for a
+                // far-future probe tick) value and is blocked.
+                Some(probe_tick) => {
+                    last_input.wrapping_sub(probe_tick) as i32 > REAL_INPUT_GRACE_MS as i32
+                }
+            },
+        };
+
+        if allowed {
+            if self.paused {
+                self.paused = false;
+                self.pending_transition = Some(GateTransition::Resumed);
+            }
+        } else if !self.paused {
+            self.paused = true;
+            self.pending_transition = Some(GateTransition::Paused);
+        }
+
+        allowed
+    }
+
+    /// Records that a probe was injected successfully at `tick_now`.
+    ///
+    /// Call this immediately after `SendInput`, so the system idle timer value
+    /// it set is not later mistaken for real user input.
+    pub fn note_probe_sent(&mut self, tick_now: u32) {
+        self.last_probe_tick = Some(tick_now);
+    }
+
+    /// Takes the pending paused/resumed transition, if any.
+    ///
+    /// Returns each transition once, so the runner can log it without spamming
+    /// a line on every loop iteration.
+    pub fn take_transition(&mut self) -> Option<GateTransition> {
+        self.pending_transition.take()
+    }
+}
+
 /// Decides whether the hook should be reinstalled at `age_ms` after installation.
 ///
 /// A failed install is never reinstalled here: there is no hook to replace, and
@@ -139,6 +234,10 @@ impl HookHealth {
     }
 
     /// Whether a new probe may be started at `now`.
+    ///
+    /// Callers must also apply [`ActivityGate`] before injecting a probe: a
+    /// probe is only harmless while the user is active. This method is
+    /// deliberately pure and knows nothing about the system idle timer.
     ///
     /// The first probe is always due. Afterwards one is due every
     /// [`PROBE_INTERVAL_MS`], or after a snapshot request when no real key has
@@ -396,5 +495,190 @@ mod tests {
     fn reinstall_reason_labels_are_stable() {
         assert_eq!(ReinstallReason::NotReceiving.label(), "not receiving");
         assert_eq!(ReinstallReason::Age.label(), "age");
+    }
+
+    /// Mirrors the runner's probe path for the simulation tests below.
+    ///
+    /// The real send is never called: these tests only decide whether a probe
+    /// would have been injected, then feed the expected result back.
+    fn try_probe(
+        health: &mut HookHealth,
+        gate: &mut ActivityGate,
+        now: u64,
+        last_input: u32,
+    ) -> bool {
+        if health.probe_due(now) && gate.allows_probe(Some(last_input)) {
+            gate.note_probe_sent(now as u32);
+            health.begin_probe(now);
+            true
+        } else {
+            health.check_timeout(now);
+            false
+        }
+    }
+
+    #[test]
+    fn the_first_probe_is_allowed_once_the_idle_api_works() {
+        let mut gate = ActivityGate::default();
+        assert!(gate.allows_probe(Some(0)));
+        assert_eq!(gate.take_transition(), None);
+    }
+
+    #[test]
+    fn a_failed_idle_api_never_allows_a_probe() {
+        let mut gate = ActivityGate::default();
+        assert!(!gate.allows_probe(None));
+        assert_eq!(gate.take_transition(), Some(GateTransition::Paused));
+        assert!(!gate.allows_probe(None));
+        assert_eq!(
+            gate.take_transition(),
+            None,
+            "the pause must be reported only once"
+        );
+    }
+
+    #[test]
+    fn input_within_the_grace_period_after_a_probe_is_ignored() {
+        const T: u32 = 10_000;
+        let mut gate = ActivityGate::default();
+        gate.note_probe_sent(T);
+
+        assert!(!gate.allows_probe(Some(T)));
+        assert!(!gate.allows_probe(Some(T - 50)));
+        assert!(!gate.allows_probe(Some(T + 499)));
+        assert!(gate.allows_probe(Some(T + 501)));
+    }
+
+    #[test]
+    fn activity_gate_handles_the_tick_wraparound() {
+        let probe_tick = u32::MAX - 100;
+        let mut gate = ActivityGate::default();
+        gate.note_probe_sent(probe_tick);
+
+        // probe_tick wrapping + 401: still inside the 500 ms grace period.
+        assert!(!gate.allows_probe(Some(300)));
+        // probe_tick wrapping + 601: real input after the grace period.
+        assert!(gate.allows_probe(Some(500)));
+    }
+
+    #[test]
+    fn gate_transitions_are_reported_once_then_clear() {
+        let mut gate = ActivityGate::default();
+        assert!(gate.allows_probe(Some(1_000)));
+        assert_eq!(gate.take_transition(), None);
+
+        gate.note_probe_sent(2_000);
+        assert!(!gate.allows_probe(Some(2_000)));
+        assert_eq!(gate.take_transition(), Some(GateTransition::Paused));
+        assert_eq!(gate.take_transition(), None);
+
+        assert!(!gate.allows_probe(Some(2_500)), "exactly 500 ms is blocked");
+        assert_eq!(gate.take_transition(), None, "the pause is not repeated");
+
+        assert!(gate.allows_probe(Some(2_501)));
+        assert_eq!(gate.take_transition(), Some(GateTransition::Resumed));
+        assert_eq!(gate.take_transition(), None);
+    }
+
+    #[test]
+    fn gate_transition_messages_are_stable() {
+        assert_eq!(
+            GateTransition::Paused.message(),
+            "hook probe paused: no user input since the last probe"
+        );
+        assert_eq!(
+            GateTransition::Resumed.message(),
+            "hook probe resumed: user input seen"
+        );
+    }
+
+    #[test]
+    fn idle_pc_probes_once_then_resumes_after_real_input() {
+        let mut health = HookHealth::installed();
+        let mut gate = ActivityGate::default();
+        let mut last_input = 0u32;
+        let mut probes = 0;
+
+        // Ten intervals (600 s) with no real input. Our own probe becomes the
+        // idle timer's last-input tick, so the simulated input stays there.
+        for now in (0..=600_000u64).step_by(250) {
+            if try_probe(&mut health, &mut gate, now, last_input) {
+                health.probe_seen();
+                last_input = now as u32;
+                probes += 1;
+            }
+        }
+        assert_eq!(probes, 1, "only the first probe may be injected");
+        assert_eq!(health.state(), HookState::Active);
+
+        // The user returns 20 s after the last interval tick.
+        last_input = 620_000;
+        assert!(try_probe(&mut health, &mut gate, 620_000, last_input));
+        health.probe_seen();
+        probes += 1;
+        assert_eq!(health.state(), HookState::Active);
+
+        // Then the PC goes idle again for ten more intervals.
+        for now in (620_250u64..=1_220_000).step_by(250) {
+            if try_probe(&mut health, &mut gate, now, last_input) {
+                health.probe_seen();
+                last_input = now as u32;
+                probes += 1;
+            }
+        }
+
+        assert_eq!(probes, 2, "the resume probe fires exactly once");
+        assert_eq!(health.state(), HookState::Active);
+    }
+
+    #[test]
+    fn an_idle_hook_stays_active_without_further_probes() {
+        let mut health = HookHealth::installed();
+        let mut gate = ActivityGate::default();
+        let mut last_input = 0u32;
+        let mut probes = 0;
+
+        for now in (0..=600_000u64).step_by(250) {
+            if try_probe(&mut health, &mut gate, now, last_input) {
+                health.probe_seen();
+                last_input = now as u32;
+                probes += 1;
+            }
+            // No probe is pending while the gate is paused, so check_timeout
+            // cannot turn an idle hook into NotReceiving.
+            assert_eq!(health.state(), HookState::Active, "at {now} ms");
+        }
+
+        assert_eq!(probes, 1);
+    }
+
+    #[test]
+    fn a_snapshot_request_while_idle_sends_no_probe() {
+        let mut health = HookHealth::installed();
+        let mut gate = ActivityGate::default();
+        assert!(try_probe(&mut health, &mut gate, 0, 0));
+        health.probe_seen();
+
+        // A snapshot wants a probe after half an interval, but the user has not
+        // touched the keyboard since ours.
+        health.note_snapshot_request(30_000);
+        assert!(health.probe_due(30_000));
+        assert!(!try_probe(&mut health, &mut gate, 30_000, 0));
+        assert_eq!(health.state(), HookState::Active);
+    }
+
+    #[test]
+    fn a_reinstall_while_idle_sends_no_probe() {
+        let mut gate = ActivityGate::default();
+        let mut health = HookHealth::installed();
+        assert!(try_probe(&mut health, &mut gate, 0, 0));
+        health.probe_seen();
+
+        // The reinstall re-arms "first probe always due", but the gate must
+        // outlive it and keep blocking while there is no real input.
+        health = HookHealth::installed();
+        assert!(health.probe_due(60_000));
+        assert!(!try_probe(&mut health, &mut gate, 60_000, 0));
+        assert_eq!(health.state(), HookState::Unknown);
     }
 }

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use mixer_audio::ComGuard;
 use mixer_core::{Config, Group, GroupId, KeyBindings, Mixer};
 use mixer_input::{
-    reinstall_reason, send_probe, Bindings, HookHealth, HookState, KeyCombo, KeyDiagnostic,
-    KeyEvent, KeyboardHook, ReinstallReason,
+    current_tick, last_input_tick, reinstall_reason, send_probe, ActivityGate, Bindings,
+    HookHealth, HookState, KeyCombo, KeyDiagnostic, KeyEvent, KeyboardHook, ReinstallReason,
 };
 use thiserror::Error;
 
@@ -491,6 +491,9 @@ fn run_loop(
     health: &mut HookHealth,
 ) -> String {
     let started = Instant::now();
+    // One gate for the whole loop: a self-heal reinstall replaces `health`
+    // (re-arming its first probe) but must not re-arm probing the idle PC.
+    let mut activity_gate = ActivityGate::default();
     let mut capture = CaptureState::default();
     let mut last_probe_seen = runtime
         .hook
@@ -529,12 +532,24 @@ fn run_loop(
                 }
 
                 if health.probe_due(now_ms) {
-                    if send_probe() {
-                        health.begin_probe(now_ms);
-                    } else {
-                        // Injection itself was refused. That says nothing about
-                        // the hook, so stay Unknown instead of warning.
-                        health.probe_send_failed(now_ms);
+                    // GetLastInputInfo is read only when a probe is otherwise
+                    // due. The injected probe itself is not real activity, so
+                    // its own tick is recorded right after SendInput and never
+                    // counts as the user returning.
+                    let allowed = activity_gate.allows_probe(last_input_tick());
+                    if let Some(transition) = activity_gate.take_transition() {
+                        let _ = event_log.send(transition.message().to_string());
+                    }
+                    if allowed {
+                        if send_probe() {
+                            activity_gate.note_probe_sent(current_tick());
+                            health.begin_probe(now_ms);
+                        } else {
+                            // Injection itself was refused. That says nothing
+                            // about the hook, so stay Unknown instead of
+                            // warning.
+                            health.probe_send_failed(now_ms);
+                        }
                     }
                 }
             }
