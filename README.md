@@ -1,182 +1,188 @@
-# Soundlane
+<div align="center">
+  <img src="crates/app/assets/icon-256.png" alt="Soundlane icon" width="84" height="84" />
+  <h1>Soundlane</h1>
+  <p><strong>Put your keyboard's volume knob in charge of groups of apps — not the whole system.</strong></p>
 
-A lightweight Windows volume mixer that puts your keyboard's volume knob in charge of **groups of apps** instead of the system master volume. Build one group for your games, one for music, one for voice chat, then turn the knob to adjust only what you are listening to.
+  <p>
+    <a href="https://github.com/Ad1FPS/soundlane/releases/latest">
+      <img src="https://img.shields.io/github/v/release/Ad1FPS/soundlane?style=flat-square&color=3b82f6" alt="Latest release" />
+    </a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0ea5e9?style=flat-square" alt="Windows 10 / 11 x64" />
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="MIT License" />
+    </a>
+    <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Slint-f97316?style=flat-square" alt="Built with Rust and Slint" />
+  </p>
 
-Made by [Ad1FPS](https://github.com/Ad1FPS).
+  <p>
+    <a href="https://github.com/Ad1FPS/soundlane/releases/latest"><strong>Download latest release</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="#features">Features</a>
+    &nbsp;&middot;&nbsp;
+    <a href="#install">Install</a>
+    &nbsp;&middot;&nbsp;
+    <a href="#usage">Usage</a>
+    &nbsp;&middot;&nbsp;
+    <a href="#build-from-source">Build from source</a>
+  </p>
+</div>
 
-**Status:** Early release (0.1.x): feedback and bug reports welcome.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ui-final-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/ui-final-light.png" />
+    <img src="docs/screenshots/ui-final-dark.png" alt="Soundlane main window" width="900" />
+  </picture>
+</p>
 
-![Soundlane, dark theme](docs/screenshots/ui-final-dark.png)
+---
+
+**Soundlane** is a lightweight, native Windows volume mixer written in Rust. Instead of your keyboard's volume knob or media keys changing Windows master volume, Soundlane routes them to **groups of apps** — one group for your games, one for music, one for voice chat — so turning the knob adjusts only what you want, without alt-tabbing into the Windows Volume Mixer.
+
+> **Early release (0.1.x):** daily-driven on Windows 11, bug reports and feedback are very welcome.
 
 ## Features
 
-- **Per-group volume** — control several applications as one group, with per-app volume applied through the Windows audio session API.
-- **Output devices too** — add active playback devices to a group and adjust them alongside applications.
-- **Keyboard knob and media keys** — Volume Up, Volume Down, and Mute drive the selected group by default.
-- **Optional group select keys** — give each group its own key or modifier combination (for example `Ctrl+F13`) to switch which group the knob controls.
-- **Smart volume** — a non-linear volume curve with bigger steps at high volume and smaller steps at low volume, like the original mixer.
-- **Keep app balance** — optionally preserves each app's relative loudness inside the group when you change the group level.
-- **Perceptual per-app volume** — a cubic curve so the percentage shown matches perceived loudness rather than the raw Windows mixer value.
-- **Live tray icon** — the notification-area icon shows the controlled group's current volume number and mute state; its menu can switch groups, mute, open the window, or quit.
-- **Volume overlay** — a small on-screen pill appears briefly after a knob change.
-- **Mute chime** — a soft two-note chime plays on mute/unmute, with adjustable volume.
-- **Dark, light, and system themes** — plus start-in-tray, close-to-tray, and launch-at-startup options.
-- **GPU-rendered UI** — FemtoVG rendering with automatic software fallback via `SLINT_BACKEND=winit-software`.
-- **Configurable behaviour** — volume step, smart volume, app balance, default group, selection revert time, overlay, chime, and automatic update checks.
-- **Signed update manifests** — release installers are verified with minisign before they are installed.
+- **Per-group volume control** — Group applications together and control them as one through the Windows Audio Session API (WASAPI), including newly launched sessions.
+- **Output devices included** — Mix active playback devices alongside apps inside any group.
+- **Keyboard knob & media keys** — Intercepts Volume Up, Volume Down, and Mute (or custom bindings) so they drive the selected group instead of system master volume.
+- **Optional group select keys** — Assign a hotkey or modifier combination (such as `Ctrl+F13`) to any group to switch what the knob controls, with an optional automatic revert back to your default group.
+- **Smart volume & app balance** — Non-linear step curve (finer steps at low volume, larger steps near 100%) plus an optional **Keep app balance** mode to preserve each app's relative loudness inside a group.
+- **Perceptual volume curve** — Uses a cubic taper for per-app sessions so 50% sounds like half as loud, rather than matching Windows' linear mixer scale.
+- **Live tray icon** — Shows the controlled group's current volume number and mute state right in the notification area, with a menu to switch groups, mute, open the window, or quit.
+- **Volume overlay & soft mute chime** — A subtle floating pill appears briefly on knob changes, paired with an optional two-note mute/unmute chime with adjustable volume.
+- **Dark, light, and system themes** — GPU-rendered UI (FemtoVG) with automatic software fallback (`SLINT_BACKEND=winit-software`), plus launch-at-startup, start-in-tray, and close-to-tray options.
+- **Signed, self-hosted-free updates** — Checks GitHub Releases for updates and verifies downloaded installers with minisign before installing. Zero telemetry, zero accounts.
 
 ## Screenshots
 
-| Dark | Light |
-| --- | --- |
-| ![Dark theme](docs/screenshots/ui-final-dark.png) | ![Light theme](docs/screenshots/ui-final-light.png) |
+| Dark theme | Light theme |
+| :---: | :---: |
+| ![Soundlane dark theme](docs/screenshots/ui-final-dark.png) | ![Soundlane light theme](docs/screenshots/ui-final-light.png) |
+
+<p align="center">
+  <img src="docs/screenshots/ui-overlay-dark.png" alt="Soundlane floating volume overlay" width="540" />
+  <br />
+  <sub>Floating on-screen volume pill shown briefly when adjusting volume with the knob.</sub>
+</p>
 
 ## Requirements
 
-- Windows 10 or Windows 11, 64-bit.
-- A keyboard that sends the standard media volume keys (most do). Some keyboards require their vendor software to be running or configured for media keys.
-- No account, service, or extra runtime is needed. Slint is linked statically into the executable.
+- **Windows 10 or Windows 11 (64-bit).**
+- A keyboard or volume knob that emits standard media volume keys (most do; some keyboards require their vendor utility to be configured for standard media keys).
+- No runtime dependencies, no background service, and no account required — everything is statically linked into a single native executable.
 
 ## Install
 
-### MSI (recommended)
+### MSI installer (recommended)
 
-1. Download `Soundlane_<version>_x64.msi` from the [latest GitHub release](https://github.com/Ad1FPS/soundlane/releases/latest).
-2. Run it and approve the UAC prompt. The installer is per-machine and puts the app in `C:\Program Files\Soundlane\`, with a Start Menu shortcut.
-3. Start **Soundlane** from the Start Menu.
+1. Download `Soundlane_<version>_x64.msi` from the [**latest GitHub release**](https://github.com/Ad1FPS/soundlane/releases/latest).
+2. Run the installer and approve the UAC prompt. It installs per-machine to `C:\Program Files\Soundlane\` and creates a Start Menu shortcut.
+3. Launch **Soundlane** from the Start Menu.
 
-The installers are **not code-signed**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info**, then **Run anyway**. Code signing may be added later.
+> [!NOTE]
+> Release installers are **not code-signed** yet, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info** → **Run anyway**. Built-in updates are still cryptographically verified using an embedded minisign public key.
 
-### Portable
+### Portable build
 
-1. Download `Soundlane_<version>_x64_portable.zip` from the release.
-2. Extract it anywhere you like.
-3. Run `soundlane.exe`.
+1. Download `Soundlane_<version>_x64_portable.zip` from the latest release.
+2. Extract it anywhere you like and run `soundlane.exe`.
 
-The portable build keeps its configuration in `%APPDATA%\Soundlane\` just like the installed build. Update checks in a portable copy still point at GitHub Releases; accepting an update installs the per-machine MSI, so the portable copy is best updated by downloading a newer zip.
+The portable build stores its config and logs in `%APPDATA%\Soundlane\` just like the installed copy. Accepting an in-app update installs the per-machine MSI, so portable users are best off updating by grabbing the newer zip.
 
 ### Uninstall
 
-Use **Settings → Apps → Installed apps → Soundlane → Uninstall**, or **Programs and Features**. The uninstaller removes the program files, Start Menu shortcut, and the app's `Soundlane` autostart entry. Your configuration under `%APPDATA%\Soundlane\` is left in place; delete that folder manually if you want a clean slate.
+Uninstall via **Settings → Apps → Installed apps → Soundlane → Uninstall**. The uninstaller removes the program files, Start Menu shortcut, and the `Soundlane` autostart registry entry. Your configuration in `%APPDATA%\Soundlane\` is kept so upgrades and reinstalls preserve your setup — delete that folder manually if you want a clean slate.
 
 ## Usage
 
-1. **Create groups.** The default group is `Main`. Use **+ Add group** to add more, then rename them as you like.
-2. **Add apps.** Select a group and choose **Add app**. The picker lists apps that are currently playing audio; you can also browse for an `.exe` or type an executable name. Start playback in an app first if it does not appear.
-3. **Add devices (optional).** Use **Add device** to include an active output device in the group.
-4. **Pick the controlled group.** Click a group in the list, use the tray menu, or press the group's optional select key. Without an explicit selection, the knob controls the default group.
-5. **Use the knob or media keys.** Volume Up/Down and Mute change the controlled group. The on-screen overlay and tray tooltip show the new level.
-6. **Tray icon.** The icon reflects the current group level and mute state. Its menu lets you switch groups, mute/unmute, open the window, or quit.
+1. **Create groups** — Soundlane starts with a `Main` group. Click **+ Add group** to add more (for example `Games`, `Music`, `Voice`) and rename them inline.
+2. **Add apps** — Select a group and click **Add app**. The picker lists apps currently playing audio; you can also browse for an `.exe` or type an executable name directly.
+3. **Add devices (optional)** — Click **Add device** to include an active Windows playback device in the group.
+4. **Control with your knob** — Volume Up, Volume Down, and Mute now control the selected group. Switch groups from the main window, the tray menu, or a group's optional **Select key**.
+5. **Tray & overlay** — The tray icon displays the controlled group's current level and mute state, and the floating pill confirms changes without stealing focus from fullscreen games.
 
 ### Optional select keys
 
-Each group can have a **select key**. Click the select-key field, press the combination you want, and the group becomes the controlled group whenever that combination is pressed. The knob then adjusts that group. Add `Ctrl`, `Alt`, `Shift`, or `Win` to a key if the bare key is used by other applications. If you set a revert time, control returns to the default group after that many seconds.
+Each group can have its own **Select key**. Click the field at the bottom of the centre panel and press the key or combination you want (for example `Ctrl+F13`). Pressing it switches knob control to that group; if **Revert selection after** is set, control automatically returns to your default group once the timer expires. Use a modifier (`Ctrl`, `Alt`, `Shift`, or `Win`) if the bare key is already used by other apps.
 
 ## Settings
 
-Hover a setting to see its description as a tooltip.
+Hover over any setting in the app to see a tooltip explaining what it does.
 
 | Setting | What it does |
 | --- | --- |
-| **Volume step** | How much one knob step changes the level when Smart volume is off, from 1% to 20% (default 5%). |
-| **Smart volume** | Non-linear volume curve: bigger steps at high volume, smaller at low volume, like the original mixer. |
-| **Keep app balance** | Keep each app's relative volume inside the group when you change the group level. |
-| **Default group** | The group the knob controls after the revert time or at start. |
-| **Revert selection after** | Seconds until an explicitly selected group falls back to the default group. |
-| **Volume overlay** | Show a small volume popup when you change the volume. |
-| **Mute chime** | Play a short sound when you mute or unmute. |
-| **Chime volume** | How loud the mute/unmute sound is. 0 turns it off. |
-| **Launch on startup** | Start Soundlane when you sign in to Windows. |
-| **Start in tray on startup** | Start Soundlane minimized to the tray. A manual launch always shows the window. |
-| **Close to tray** | Closing the window keeps Soundlane running in the tray. |
-| **Theme** | Dark, Light, or Auto (follow the Windows theme). |
-| **Check automatically** | Check for updates when Soundlane starts. |
+| **Volume step** | Percentage change per knob tick when **Smart volume** is off, from 1% to 20% (default 5%). |
+| **Smart volume** | Non-linear step curve (~11% relative step per tick): smaller, finer adjustments at low volume and larger steps near 100%. |
+| **Keep app balance** | Preserves each app's relative loudness inside the group when changing the group level. |
+| **Default group** | The group controlled on launch and after the revert timer expires. |
+| **Revert selection after** | Seconds before an explicitly selected group falls back to the default group. |
+| **Volume overlay** | Shows the floating on-screen volume pill when the knob changes a group's level. |
+| **Mute chime** | Plays a soft two-note chime when muting or unmuting a group. |
+| **Chime volume** | Volume of the mute/unmute chime (`0%` silences it, default `55%`). |
+| **Launch on startup** | Starts Soundlane automatically when you sign in to Windows. |
+| **Start in tray on startup** | Keeps autostart launches tucked in the tray; manual launches always open the window. |
+| **Close to tray** | Closing the window minimizes Soundlane to the notification area instead of exiting. |
+| **Theme** | `Dark`, `Light`, or `Auto` (follows Windows dark/light mode). |
+| **Check automatically** | Checks GitHub Releases for updates at most once per day on startup. |
 
-Per-app volume uses a perceptual (cubic) curve like most mixers: the percentage shown in Soundlane is not the raw number the Windows volume mixer shows (50 % here is about 13 there).
+> Per-app volume uses a perceptual (cubic) curve: 50% in Soundlane maps to roughly 13% on the raw linear Windows Volume Mixer scale, which matches perceived loudness much more naturally.
 
-## Updates
+## Updates & Privacy
 
-Soundlane checks the project's [GitHub Releases](https://github.com/Ad1FPS/soundlane/releases) for a Tauri-style `latest.json`, at most once a day when **Check automatically** is enabled. You can also press **Check for updates** at any time.
-
-When a newer version is available, the app asks before doing anything. If you choose **Install and restart**, it downloads the MSI, verifies its minisign signature against the public key built into the app, launches the per-machine installer in passive mode, and exits so the old executable is not locked. The installer closes any remaining running instance before replacing files. A failed download, a bad signature, or a failed install leaves the current version untouched and is reported in the update bar and the log.
-
-The MSI and portable zip are published on GitHub Releases. The manifest's `windows-x86_64-msi` entry carries the signature and the MSI URL.
-
-## Privacy
-
-The only network request the app makes is the update check and, after you approve an update, the download of the installer from GitHub Releases. There is no telemetry, no analytics, no account, and no audio capture sent anywhere. Audio processing happens locally through the Windows audio session API. Configuration and logs stay on your machine under `%APPDATA%\Soundlane\`.
+- **Zero telemetry:** Soundlane makes no analytics calls, needs no account, and never captures or transmits audio. Everything runs locally via WASAPI, and config/logs stay in `%APPDATA%\Soundlane\`.
+- **Signed updates:** The only network request Soundlane ever makes is checking `releases/latest/download/latest.json` on this repository (once a day when enabled, or when you click **Check for updates**). Nothing downloads without your approval. When you click **Install and restart**, Soundlane downloads the MSI, verifies its minisign signature against the embedded public key, runs the installer in passive mode, and exits cleanly. A bad signature or failed download leaves your installed version untouched.
 
 ## Build from source
 
 ### Prerequisites
 
 - Rust stable with the MSVC toolchain (`x86_64-pc-windows-msvc`).
-- Visual Studio Build Tools with the C++ workload and a Windows SDK (needed for the embedded icon/version resource; the build still works with a warning if `rc.exe` is absent).
-- For the MSI: WiX 3.14, normally installed by Tauri at `%LOCALAPPDATA%\tauri\WixTools314`, or point `WIX_TOOLS` at the folder containing `candle.exe` and `light.exe`.
+- Visual Studio Build Tools with the C++ workload and a Windows SDK (used for embedding the icon and version resource).
+- *Optional, for MSI builds:* WiX 3.14 (usually at `%LOCALAPPDATA%\tauri\WixTools314`, or set `WIX_TOOLS` to the directory containing `candle.exe` and `light.exe`).
 
-### Build
+### Commands
 
 ```powershell
+# Build the release binary -> target\release\soundlane.exe
 cargo build --release
-```
 
-The executable is `target\release\soundlane.exe`. Run it directly, or build the installer:
+# Run the test suite and linters
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 
-```powershell
+# Build the MSI installer and portable zip -> dist\
 tools\build-msi.ps1
-# or pin the version:
-tools\build-msi.ps1 -Version 0.1.3
-```
-
-The scripts read the version from `[workspace.package]` in `Cargo.toml` when `-Version` is omitted. Build output goes to the git-ignored `dist/` folder:
-
-- `dist\Soundlane_<version>_x64.msi`
-- `dist\Soundlane_<version>_x64_portable.zip`
-
-Build the portable zip on its own with:
-
-```powershell
 tools\build-portable.ps1
 ```
 
-The MSI is per-machine and uses WiX 3 with the `WixUtilExtension` `CloseApplication` action. It has no custom UI sequence, so passive (`msiexec /i ... /passive /norestart`) installs work unattended, which is what the updater uses. A running copy is asked to close, then terminated after a short grace period so the old executable is not left locked.
+If PowerShell blocks unsigned local scripts, run with `powershell -ExecutionPolicy Bypass -File tools\build-msi.ps1`.
 
-If PowerShell refuses to run the scripts because they are not digitally signed, run them with `powershell -ExecutionPolicy Bypass -File tools\build-msi.ps1`, or temporarily use `Set-ExecutionPolicy -Scope Process Bypass` in your session.
+<details>
+<summary><strong>Maintainer release &amp; signing notes</strong></summary>
 
-## Release process
-
-Releases are built and signed locally with the Tauri CLI and a minisign key. The private key is **never** committed to this repository; the matching public key is embedded in `crates/updater/src/keys.rs`.
+Releases are built and signed locally with a minisign key. The private key is never committed to this repository; the matching public key is embedded in `crates/updater/src/keys.rs`.
 
 ```powershell
-# Optional: point at a different CLI or key.
+# Optional overrides:
 $env:TAURI_CLI = 'tauri.cmd'
 $env:RSM_SIGNING_KEY = (Join-Path $env:USERPROFILE '.tauri\rsm.key')
 
 tools\make-release.ps1 -Version 0.1.3 -Repo Ad1FPS/soundlane
 ```
 
-`make-release.ps1` builds the MSI and portable zip, signs the MSI with `tauri signer sign` (empty key password), and writes `dist\latest.json` in the Tauri format. The notes default to the matching `[version]` section of `CHANGELOG.md`. If the CLI or key is missing, signing is skipped with a warning and the manifest gets an empty signature; such a manifest must not be published.
+`make-release.ps1` builds the MSI and portable zip, signs the MSI with `tauri signer sign`, and generates `dist\latest.json` using the matching section from `CHANGELOG.md`. Upload `Soundlane_<version>_x64.msi`, `Soundlane_<version>_x64.msi.sig`, `latest.json`, and `Soundlane_<version>_x64_portable.zip` to the `v<version>` GitHub Release.
 
-Create a GitHub release tagged `v<version>` and attach:
-
-- `Soundlane_<version>_x64.msi`
-- `Soundlane_<version>_x64.msi.sig`
-- `latest.json`
-- `Soundlane_<version>_x64_portable.zip`
-
-The manifest URL points at `https://github.com/<Repo>/releases/download/v<version>/Soundlane_<version>_x64.msi`, and the app reads `releases/latest/download/latest.json`, so the newest non-draft, non-prerelease GitHub release must carry these assets.
+</details>
 
 ## Troubleshooting
 
-- **Find the log.** The app writes to `%APPDATA%\Soundlane\logs\app.log` (rotated to `app.log.1` when it grows past 512 KiB). Run `soundlane.exe --log-path` to print the exact path and exit. `--config <path>` selects a different configuration file.
-- **The window is blank or fails to open.** The UI is GPU rendered (FemtoVG); if your driver, remote desktop, or VM cannot provide OpenGL, set the environment variable `SLINT_BACKEND=winit-software` to use the software renderer.
-- **An app is missing from the picker.** The picker only lists apps that are currently playing audio. Start playback, then reopen it. You can also use **Browse for .exe...** or type the executable name.
-- **The knob does nothing.** Make sure the keyboard emits standard media keys (some vendor software intercepts them), and check that no other mixer or keyboard utility is swallowing Volume Up/Down. Use the key-capture fields in **Keys** and try a modified combination such as `Ctrl+VolumeUp`.
-- **SmartScreen warning.** The installers are unsigned for now: **More info → Run anyway**.
-- **An update fails.** Check your connection to GitHub and look at the log. Failed signature checks are intentional; the app will not run an installer that does not match the embedded public key.
-- **The MSI reports a newer version is installed.** The installer blocks downgrades. Uninstall the newer version first if you really need to downgrade.
-- **Reset everything.** Quit the app and delete `%APPDATA%\Soundlane\`. This removes groups, settings, icon cache, and logs.
+- **Find the log:** Logs are written to `%APPDATA%\Soundlane\logs\app.log` (rotated at 512 KiB). Run `soundlane.exe --log-path` to print the exact path, or `--diagnose` to print hook and integrity diagnostics.
+- **Blank window or GPU issues / lower RAM:** Soundlane uses GPU rendering (FemtoVG) by default. If your driver, VM, or remote desktop cannot provide OpenGL — or if you prefer the smallest possible RAM footprint (~28 MB vs ~90 MB with the OpenGL driver loaded) — set the environment variable `SLINT_BACKEND=winit-software`.
+- **An app isn't listed in the picker:** The picker shows apps currently holding a Windows audio session. Start audio playback in the app and reopen the picker, or use **Browse for .exe...** / type the executable name directly.
+- **The knob does nothing:** Confirm your keyboard emits standard media keys (check vendor keyboard utilities) and that no other tool is intercepting Volume Up/Down. You can also test custom bindings in the **Keys** section.
+- **Reset configuration:** Quit Soundlane and delete `%APPDATA%\Soundlane\` to remove all groups, settings, cached icons, and logs.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Ad1FPS.
+MIT — see [LICENSE](LICENSE). Copyright &copy; 2026 [Ad1FPS](https://github.com/Ad1FPS).
