@@ -306,7 +306,7 @@ fn exe_matches(a: &str, b: &str) -> bool {
 }
 
 /// Returns the endpoint id of `device`.
-fn device_id_for(device: &IMMDevice) -> Result<String> {
+pub(crate) fn device_id_for(device: &IMMDevice) -> Result<String> {
     // SAFETY: `device` is a valid COM interface. On success `GetId` returns a
     // null-terminated string allocated with `CoTaskMemAlloc`.
     let raw_id = unsafe { device.GetId()? };
@@ -327,7 +327,7 @@ fn device_id_for(device: &IMMDevice) -> Result<String> {
 
 /// Returns the executable file name for `pid`, or an empty string when the
 /// process cannot be opened or queried.
-fn exe_name_for_pid(pid: u32) -> String {
+pub(crate) fn exe_name_for_pid(pid: u32) -> String {
     file_name_from_path(&exe_path_for_pid(pid))
 }
 

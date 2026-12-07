@@ -526,6 +526,8 @@ export component AppRow inherits Rectangle {
     in property <float> percent: 0.0;
     in property <bool> known: false;
     in property <bool> is-device: false;
+    // task 073: live meter fill (0..=1) for the bottom bar.
+    in property <float> meter: 0.0;
     callback removed;
 
     height: 48px;
@@ -606,6 +608,18 @@ export component AppRow inherits Rectangle {
             button-size: 28px;
             clicked => { root.removed(); }
         }
+    }
+
+    // task 073: live level meter along the bottom of the card, drawn on top
+    // of the layout so it never changes the row height.
+    Rectangle {
+        x: 12px;
+        y: parent.height - 5px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent2;
+        opacity: 0.85;
+        width: (parent.width - 24px) * clamp(root.meter, 0, 1);
     }
 }
 

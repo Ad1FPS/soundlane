@@ -413,6 +413,25 @@ mod tests {
     }
 
     #[test]
+    fn rotate_unmutes_defaults_to_true_and_round_trips_when_false() {
+        // An old config without the field loads with the default of true.
+        let missing =
+            Config::from_toml("[settings]\nstep = 0.1\n").expect("old config should load");
+        assert!(missing.settings.rotate_unmutes);
+
+        let disabled =
+            Config::from_toml("[settings]\nrotate_unmutes = false\n").expect("parse settings");
+        assert!(!disabled.settings.rotate_unmutes);
+
+        let serialized = disabled.to_toml().expect("serialize config");
+        assert!(serialized.contains("rotate_unmutes = false"));
+        assert_eq!(
+            Config::from_toml(&serialized).expect("reparse config"),
+            disabled
+        );
+    }
+
+    #[test]
     fn keep_balance_round_trips() {
         let mut config = Config::default();
         config.settings.keep_balance = true;

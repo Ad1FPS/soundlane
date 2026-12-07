@@ -311,6 +311,7 @@ mod tests {
             step: 0.05,
             keep_balance: false,
             smart_volume: false,
+            rotate_unmutes: true,
             revert_secs: 20,
         }
     }

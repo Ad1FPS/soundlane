@@ -486,6 +486,7 @@ impl Tray {
             if let Err(error) = ui.hide() {
                 log_error!("failed to hide the window from the tray: {error}");
             }
+            crate::meters::stop();
         } else {
             self.show_window(ui);
         }
@@ -651,6 +652,7 @@ pub fn show_window(ui: &MainWindow) {
     if let Err(error) = ui.show() {
         log_error!("failed to show the window: {error}");
     }
+    crate::meters::start();
     crate::ensure_main_window_ready(ui);
     // The window backend may re-register raw input when a window is shown, so
     // repeat the removal on every tray show (logging is rate-limited).

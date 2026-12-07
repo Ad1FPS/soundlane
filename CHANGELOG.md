@@ -2,6 +2,12 @@
 
 All notable changes to Soundlane are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); versions use `MAJOR.MINOR.PATCH`.
 
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- Live level meters: each group card shows a thin bar that moves with the sound of its apps and devices, and each app in the selected group gets its own small bar. Levels are read only while the window is open; hidden in the tray or minimised, Soundlane stops reading them.
+- "Rotate unmutes" setting (on by default). When on, turning the knob on a muted group unmutes it, as before. When off, the knob changes the level while the group stays muted, and only the mute key unmutes.
 ## [0.1.3] - 2026-11-18
 
 ### Fixed

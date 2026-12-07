@@ -3,11 +3,13 @@
 //! This crate provides audio-session enumeration and per-application volume
 //! and mute control across all active render endpoints, plus enumeration and
 //! volume/mute control of the render devices themselves. All Windows API usage
-//! is contained in the `com`, `devices`, `error`, and `sessions` modules.
+//! is contained in the `com`, `devices`, `error`, `meters`, and `sessions`
+//! modules.
 
 mod com;
 mod devices;
 mod error;
+mod meters;
 mod sessions;
 
 pub use com::ComGuard;
@@ -16,6 +18,7 @@ pub use devices::{
     AudioDevice,
 };
 pub use error::{AudioError, Result};
+pub use meters::{PeakMeter, PeakReading};
 pub use sessions::{
     get_exe_mute, get_exe_volume, list_sessions, set_exe_mute, set_exe_volume, AudioSession,
 };

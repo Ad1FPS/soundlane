@@ -215,7 +215,8 @@ impl Mixer {
         };
         let avg = average_level(group, observed);
         let keep_balance = self.settings.keep_balance;
-        self.apply_level(id, target, avg, keep_balance, observed)
+        // An explicit level change is not a knob rotation, so it always unmutes.
+        self.apply_level(id, target, avg, keep_balance, observed, true)
     }
 
     /// Sets the mute state of any group, returning the effects to apply.
@@ -260,11 +261,23 @@ impl Mixer {
             clamp01(avg + direction.delta(self.settings.step))
         };
         let keep_balance = self.settings.keep_balance;
-        self.apply_level(id, new_level, avg, keep_balance, observed)
+        // A knob rotation unmutes only when the rotate-unmutes setting is on;
+        // with it off the group keeps its mute state while the level changes.
+        self.apply_level(
+            id,
+            new_level,
+            avg,
+            keep_balance,
+            observed,
+            self.settings.rotate_unmutes,
+        )
     }
 
     /// Applies `target` to `id`, preserving member balance when `keep_balance` is
     /// on and the observed average is loud enough to scale reliably.
+    ///
+    /// `unmute` decides whether a muted group is unmuted by this change: when
+    /// off, the group stays muted but still receives the new level.
     fn apply_level(
         &mut self,
         id: GroupId,
@@ -272,13 +285,17 @@ impl Mixer {
         avg: f32,
         keep_balance: bool,
         observed: &Observed,
+        unmute: bool,
     ) -> Vec<Effect> {
         let Some(group) = self.groups.iter_mut().find(|group| group.id == id) else {
             return Vec::new();
         };
 
         let was_muted = group.muted;
-        group.muted = false;
+        let stay_muted = was_muted && !unmute;
+        if !stay_muted {
+            group.muted = false;
+        }
 
         let process_volumes: Vec<Option<f32>> = group
             .processes
@@ -303,7 +320,7 @@ impl Mixer {
 
         let mut effects = Vec::new();
         for (process, observed_volume) in group.processes.iter().zip(process_volumes) {
-            if was_muted {
+            if was_muted && !stay_muted {
                 effects.push(Effect::SetProcessMute {
                     exe: process.clone(),
                     muted: false,
@@ -320,8 +337,9 @@ impl Mixer {
         }
 
         for (device, observed_volume) in group.devices.iter().zip(device_volumes) {
-            // Unobserved devices are skipped, but a muted group still needs unmuting.
-            if was_muted {
+            // Unobserved devices are skipped, but a muted group that is being
+            // unmuted still needs unmuting.
+            if was_muted && !stay_muted {
                 effects.push(Effect::SetDeviceMute {
                     id: device.clone(),
                     muted: false,
@@ -832,6 +850,110 @@ mod tests {
                 },
             ]
         );
+        assert!(!mixer.group(0).expect("group exists").muted);
+    }
+
+    #[test]
+    fn rotate_unmutes_on_rotating_a_muted_group_unmutes_it() {
+        let mut group = group_with_members(0, &["p.exe"], &["dev-1"]);
+        group.muted = true;
+        let settings = Settings {
+            smart_volume: false,
+            step: 0.05,
+            rotate_unmutes: true,
+            ..Settings::default()
+        };
+        let mut mixer = Mixer::new(vec![group], settings);
+        assert!(mixer.select(0, 0));
+
+        let effects = mixer.raise(&observed(&[("p.exe", 0.5)], &[("dev-1", 0.5)]));
+        assert_eq!(
+            effects,
+            vec![
+                Effect::SetProcessMute {
+                    exe: "p.exe".to_string(),
+                    muted: false,
+                },
+                Effect::SetProcessVolume {
+                    exe: "p.exe".to_string(),
+                    volume: 0.55,
+                },
+                Effect::SetDeviceMute {
+                    id: "dev-1".to_string(),
+                    muted: false,
+                },
+                Effect::SetDeviceVolume {
+                    id: "dev-1".to_string(),
+                    volume: 0.55,
+                },
+            ]
+        );
+        assert!(!mixer.group(0).expect("group exists").muted);
+    }
+
+    #[test]
+    fn rotate_unmutes_off_rotating_changes_level_but_stays_muted() {
+        let mut group = group_with_members(0, &["p.exe"], &["dev-1"]);
+        group.muted = true;
+        let settings = Settings {
+            smart_volume: false,
+            step: 0.05,
+            rotate_unmutes: false,
+            ..Settings::default()
+        };
+        let mut mixer = Mixer::new(vec![group], settings);
+        assert!(mixer.select(0, 0));
+
+        // Raising changes the level but emits no mute effects and stays muted.
+        let effects = mixer.raise(&observed(&[("p.exe", 0.5)], &[("dev-1", 0.5)]));
+        assert_eq!(
+            effects,
+            vec![
+                Effect::SetProcessVolume {
+                    exe: "p.exe".to_string(),
+                    volume: 0.55,
+                },
+                Effect::SetDeviceVolume {
+                    id: "dev-1".to_string(),
+                    volume: 0.55,
+                },
+            ]
+        );
+        let group = mixer.group(0).expect("group exists");
+        assert!(group.muted);
+        assert_close(group.level, 0.55);
+
+        // Lowering behaves the same way.
+        let effects = mixer.lower(&observed(&[("p.exe", 0.55)], &[("dev-1", 0.55)]));
+        assert_close(process_volume(&effects, "p.exe"), 0.5);
+        let group = mixer.group(0).expect("group exists");
+        assert!(group.muted);
+        assert_close(group.level, 0.5);
+
+        // Only the mute toggle unmutes.
+        let effects = mixer.toggle_mute();
+        assert!(effects.iter().all(|effect| match effect {
+            Effect::SetProcessMute { muted, .. } | Effect::SetDeviceMute { muted, .. } => !muted,
+            _ => false,
+        }));
+        assert!(!mixer.group(0).expect("group exists").muted);
+    }
+
+    #[test]
+    fn rotate_unmutes_off_set_level_still_unmutes() {
+        let mut group = group_with_members(0, &["p.exe"], &["dev-1"]);
+        group.muted = true;
+        let settings = Settings {
+            keep_balance: false,
+            rotate_unmutes: false,
+            ..Settings::default()
+        };
+        let mut mixer = Mixer::new(vec![group], settings);
+
+        let effects = mixer.set_level(0, 0.4, &observed(&[("p.exe", 0.5)], &[("dev-1", 0.5)]));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::SetProcessMute { muted: false, .. })));
         assert!(!mixer.group(0).expect("group exists").muted);
     }
 

@@ -10,6 +10,7 @@
 mod appcommand;
 mod icons;
 mod log;
+mod meters;
 mod overlay;
 mod state;
 mod status;
@@ -664,6 +665,9 @@ fn run_app(config_argument: Option<&Path>, minimized: bool) -> Result<(), Box<dy
         spawn_engine_log_forwarder(receiver, appcommand_dedupe);
     }
 
+    // task 073: live level meters for the group cards and the app rows.
+    meters::install(&ui, state.clone());
+
     // The tray must be created on the UI thread before the event loop starts.
     if let Err(error) = tray::install(state.clone()) {
         log_error!("system tray unavailable: {error}");
@@ -682,6 +686,7 @@ fn run_app(config_argument: Option<&Path>, minimized: bool) -> Result<(), Box<dy
                 if let Err(error) = ui.hide() {
                     log_error!("failed to hide the window: {error}");
                 }
+                crate::meters::stop();
                 CloseRequestResponse::KeepWindowShown
             } else {
                 state.stop_engine();
@@ -708,11 +713,13 @@ fn run_app(config_argument: Option<&Path>, minimized: bool) -> Result<(), Box<dy
     } else {
         ui.show()?;
         ensure_main_window_ready(&ui);
+        meters::start();
         tray::refresh_environment();
     }
 
     let event_loop = slint::run_event_loop_until_quit();
 
+    meters::stop();
     overlay::shutdown();
     tray::shutdown();
     state.stop_engine();
@@ -1894,6 +1901,7 @@ fn apply_config(
     ui.set_volume_step_slider(viewmodel::slider_from_step(step));
     ui.set_smart_volume(config.settings.smart_volume);
     ui.set_keep_balance(config.settings.keep_balance);
+    ui.set_rotate_unmutes(config.settings.rotate_unmutes);
     ui.set_default_group_index(viewmodel::default_group_index(config));
     ui.set_revert_seconds(config.settings.revert_secs as f32);
     ui.set_revert_slider(viewmodel::slider_from_revert(config.settings.revert_secs));
@@ -2485,6 +2493,15 @@ fn install_callbacks(
         let state = state.clone();
         ui.on_keep_balance_changed(move |checked| {
             state.with_config(|config| config.settings.keep_balance = checked);
+            state.reload_engine();
+            state.config_changed();
+        });
+    }
+
+    {
+        let state = state.clone();
+        ui.on_rotate_unmutes_changed(move |checked| {
+            state.with_config(|config| config.settings.rotate_unmutes = checked);
             state.reload_engine();
             state.config_changed();
         });
